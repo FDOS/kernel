@@ -354,20 +354,45 @@ SHARE_LOCK_UNLOCK:
 ;           Returns:
 ;             1 if open
 ;             0 if not
-; STATIC WORD share_is_file_open(const char far *filename) /* pointer to fully qualified filename */
+; STATIC WORD share_is_file_open(const char far *filename, UWORD *mode, UWORD *pspseg)
 		global SHARE_IS_FILE_OPEN
 SHARE_IS_FILE_OPEN:
-		mov	si, ds
-		mov	es, si		; save ds
-		pop	ax		; save return address
-		pop	si		; filename
-		pop	ds		; SEG filename
-		push	ax		; restore return address
+		push	bp
+		mov	bp, sp
+		arg	{filename,4}, mode, pspseg
+		push	si
+		push	ds
+		lds	si, [.filename]
+		xor	cx, cx
+		xor	dx, dx
 		mov	ax, 0x10a6
+		stc
 		int	0x2f	     	; returns ax
-		mov	si, es		; restore ds
-		mov	ds, si
-		ret
+		jc	.notopen	; error or missing
+		cmp	ax, 1		; only an explicit 1 means "open"
+		je	.setparams
+.notopen:
+		xor	ax, ax
+		xor	cx, cx
+		xor	dx, dx
+
+.setparams:
+		pop	ds              ; caller's DS again, for the pointers
+
+.setmode
+		mov	si, [.mode]
+		test	si, si          ; NULL = caller doesn't want the mode
+		jz	.setpsp
+		mov	[si], cx	; (sharemode << 8) | openmode
+.setpsp:
+		mov	si, [.pspseg]
+		test	si, si          ; NULL = caller doesn't want the pspseg
+		jz	.done
+		mov	[si], dx	; PSP of the open file
+.done:
+		pop	si
+		pop	bp
+		ret	8
 
 ; Int 2F Multipurpose Remote System Calls
 ;

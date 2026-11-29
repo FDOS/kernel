@@ -87,7 +87,7 @@ extern int ASMPASCAL
              1 if open
              0 if not */
 extern int ASMPASCAL
-            share_is_file_open(const char far * filename);
+            share_is_file_open(const char far * filename, unsigned short *mode, unsigned short *pspseg);
 
 /* /// End of additions for SHARE.  - Ron Cemer */
 
@@ -1235,6 +1235,13 @@ COUNT DosSetFattr(BYTE FAR * name, UWORD attrp)
   DebugPrintf(("DosSetFattr(%s)\n", name));
   if (IsShareInstalled(TRUE))
   {
+    UWORD mode, psp;
+
+    /* SHARE refuses to change attrs if file is opened */
+    if (share_is_file_open(PriPathName, &mode, &psp) &&
+        (((mode >> 8) != 0 /* SHARE_COMPAT */) || psp != cu_psp))
+      return DE_ACCESS;
+
     /* SHARE closes the file if it is opened in
      * compatibility mode, else generate a critical error.
      * Here generate a critical error by opening in "rw compat" mode */
@@ -1259,6 +1266,7 @@ UBYTE DosSelectDrv(UBYTE drv)
 COUNT DosDelete(BYTE FAR * path, int attrib)
 {
   COUNT result;
+  UWORD mode, psp;
 
   result = truename(path, PriPathName, CDS_MODE_CHECK_DEV_PATH);
   if (result < SUCCESS)
@@ -1272,7 +1280,8 @@ COUNT DosDelete(BYTE FAR * path, int attrib)
   if (result & IS_DEVICE)
     return DE_FILENOTFND;
 
-  if (IsShareInstalled(TRUE) && share_is_file_open(PriPathName))
+  if (IsShareInstalled(TRUE) && share_is_file_open(PriPathName, &mode, &psp) &&
+      (((mode >> 8) != 0 /* SHARE_COMPAT */) || psp != cu_psp))
     return DE_ACCESS;
 
   return dos_delete(PriPathName, attrib);
@@ -1280,6 +1289,8 @@ COUNT DosDelete(BYTE FAR * path, int attrib)
 
 COUNT DosRenameTrue(BYTE * path1, BYTE * path2, int attrib)
 {
+  UWORD mode, psp;
+
   if (path1[0] != path2[0])
   {
     return DE_DEVICE; /* not same device */
@@ -1287,7 +1298,8 @@ COUNT DosRenameTrue(BYTE * path1, BYTE * path2, int attrib)
   if (FP_OFF(current_ldt) == 0xFFFF || (current_ldt->cdsFlags & CDSNETWDRV))
     return network_redirector(REM_RENAME);
 
-  if (IsShareInstalled(TRUE) && share_is_file_open(path1))
+  if (IsShareInstalled(TRUE) && share_is_file_open(path1, &mode, &psp) &&
+      (((mode >> 8) != 0 /* SHARE_COMPAT */) || psp != cu_psp))
     return DE_ACCESS;
 
   return dos_rename(path1, path2, attrib);
