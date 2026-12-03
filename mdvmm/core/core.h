@@ -170,7 +170,7 @@ uint32_t vm_ticks(void);                /* timer ticks since the start */
 /* vga.c: VGA mode 13h on the UEFI framebuffer (stubs on DOS boots) */
 void bios_program_end(void);
 int vga_active(void);
-int vga_enter(int keep);
+int vga_enter(int mode, int keep);
 void vga_leave(void);
 void vga_tick(void);
 int vga_port_in(uint16_t port, int size, uint32_t *v);

@@ -33,6 +33,8 @@ done
 mv h_causeway.exe h_causew.exe
 wcl -q -bt=dos -ml -fe=vga16.exe "$HERE/vga.c" > v16.log 2>&1 || { cat v16.log; exit 1; }
 wcl386 -q -bt=dos -l=dos4g -fe=vga32.exe "$HERE/vga.c" > v32.log 2>&1 || { cat v32.log; exit 1; }
+wcl -q -bt=dos -ml -fe=ega16.exe "$HERE/ega.c" > e16.log 2>&1 || { cat e16.log; exit 1; }
+wcl386 -q -bt=dos -l=dos4g -fe=ega32.exe "$HERE/ega.c" > e32.log 2>&1 || { cat e32.log; exit 1; }
 
 printf 'DEVICE=A:\\HIMEMX.EXE\r\nDOS=HIGH\r\nSHELL=A:\\COMMAND.COM A:\\ /E:1024 /P\r\n' > fdconfig.sys
 printf '%s\r\n' '@ECHO OFF' 'SET WATCOM=A:\W' 'SET INCLUDE=A:\W\H' 'PATH A:\;A:\W\BINW' \
@@ -45,6 +47,8 @@ printf '%s\r\n' '@ECHO OFF' 'SET WATCOM=A:\W' 'SET INCLUDE=A:\W\H' 'PATH A:\;A:\
   'ECHO === CauseWay' 'H_CAUSEW.EXE' \
   'ECHO === VGA 16' 'VGA16.EXE' \
   'ECHO === VGA 32' 'VGA32.EXE' \
+  'ECHO === EGA 16' 'EGA16.EXE 12 10 0d 0e' \
+  'ECHO === EGA 32' 'EGA32.EXE 12 0d' \
   'ECHO === end' 'A:\POWEROFF.COM' > autoexec.bat
 "$NASM" "$TEST/ldosboot/boot.asm" -w-user -I"$TEST/lmacros/" \
   -D_COMPAT_FREEDOS=1 -D_LBA=0 -D_USE_PART_INFO=0 -D_QUERY_GEOMETRY=0 \
@@ -56,7 +60,7 @@ printf '%s\r\n' '@ECHO OFF' 'SET WATCOM=A:\W' 'SET INCLUDE=A:\W\H' 'PATH A:\;A:\
   -D_MBR_PART_TYPE=ptFAT12 -D_BPE=12 -D_SPC=8 -D_SPI=16380 \
   -D_SPF=6 -D_NUMROOT=224 -D_CHS_SECTORS=63 -D_CHS_HEADS=2 -D_UNIT=00h -o boot.img
 for f in /opt/fdos/bin/command.com /opt/fdos/bin/himemx.exe autoexec.bat poweroff.com \
-         hello16.exe h_dos4g.exe h_pmodew.exe h_dos32a.exe h_causew.exe hello.c vga16.exe vga32.exe \
+         hello16.exe h_dos4g.exe h_pmodew.exe h_dos32a.exe h_causew.exe hello.c vga16.exe vga32.exe ega16.exe ega32.exe \
          $WATCOM/binw/dos4gw.exe $WATCOM/binw/pmodew.exe $WATCOM/binw/dos32a.exe; do
   mcopy -i boot.img "$f" "::$(basename "$f" | tr a-z A-Z)"
 done
@@ -76,9 +80,9 @@ mcopy -i esp.img "$ROOT/mdvmm/build/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i esp.img boot.img ::/MDOS/BOOT.IMG
 
 echo "== booting"
-python3 "$HERE/vgawatch.py" debug.log mon.sock "$WORK/vga" &
+python3 "$HERE/vgawatch.py" debug.log mon.sock "$WORK/vga" 16 32 12-16 10-16 0d-16 0e-16 12-32 0d-32 &
 WATCH=$!
-timeout --foreground 300 qemu-system-x86_64 -m 256 -bios "$OVMF" -display none \
+timeout --foreground 400 qemu-system-x86_64 -m 256 -bios "$OVMF" -display none \
   -drive file=esp.img,format=raw,if=ide -nic user,model=e1000 \
   -debugcon file:debug.log -serial file:serial.log -monitor unix:mon.sock,server,nowait \
   -no-reboot </dev/null || true
@@ -98,6 +102,13 @@ for bits in 16 32; do
      python3 "$HERE/vgacheck.py" vga$bits.ppm; then
     echo "  ok   UEFI: VGA mode 13h, $bits bit: palette, pixels, the picture on the framebuffer"
   else echo "  FAIL UEFI: VGA mode 13h, $bits bit"; fail=1; fi
+done
+for shot in 12-16 10-16 0d-16 0e-16 12-32 0d-32; do
+  mode=${shot%-*}; bits=${shot#*-}
+  if section "EGA $bits" | grep -aqi "ega: $bits bit, mode ${mode}h.*all ok" &&
+     python3 "$HERE/egacheck.py" vga$shot.ppm $mode; then
+    echo "  ok   UEFI: VGA mode ${mode}h (16 colours), $bits bit: planes, registers, BIOS pixels and text"
+  else echo "  FAIL UEFI: VGA mode ${mode}h (16 colours), $bits bit"; fail=1; fi
 done
 grep -aq "^=== end" screen.txt && echo "  ok   UEFI: ran to the end" || { echo "  FAIL UEFI: did not run to the end"; fail=1; }
 if [ $fail = 0 ]; then echo "COMPAT UEFI TEST: success"; exit 0; else echo "COMPAT UEFI TEST: failure"; exit 1; fi

@@ -42,11 +42,11 @@ def safe_moment(sock):
     """The game measures the machine's speed when it starts: it waits for
     the tick count's low byte to go up by 5, taking the byte for a signed
     number - from 123 to 127 on that never comes, and the game hangs (on
-    any PC, one start in fifty). So the key that starts it is pressed while
-    the byte is small."""
+    any PC, one start in fifty). So the key that starts it is pressed just
+    after that range: the next time round is ten seconds away."""
     for i in range(60):
         b = tick_byte(sock)
-        if b is None or b < 0x40:
+        if b is None or 0x84 <= b <= 0xc0:
             return
         time.sleep(0.5)
 

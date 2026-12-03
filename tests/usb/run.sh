@@ -94,7 +94,9 @@ PY
   if grep -aq "MDVMM core:" debug.log && grep -aq "USB TEST READY" serial.log &&
      sed 's/\r//g' serial.log | grep -aq "^Typed: aB3-usb$"; then
     echo "  ok   $name: typed text arrived at the DOS prompt"; else
-    echo "  FAIL $name: typed text did not arrive"; fail=1; fi
+    echo "  FAIL $name: typed text did not arrive"; fail=1
+    sed 's/\r//g' serial.log | tr -d '\000' | grep -av '^$' | tail -4 | cut -c1-120 | sed 's/^/       screen: /'
+    grep -a "^usbkbd\|^kbd:\|PANIC" debug.log | head -5 | sed 's/^/       monitor: /'; fi
 }
 
 run "UHCI" "uhci: controller 0 port [12]: keyboard|uhci: controller 0 port [12]: mouse" \

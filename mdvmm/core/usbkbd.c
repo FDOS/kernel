@@ -8,6 +8,8 @@
  * repeat keys themselves, so the last key pressed repeats here (500 ms
  * delay, then 9 per second). By the clock, not by counting timer ticks:
  * every DOS session has its ticks, and ticks it missed come in a burst.
+ * Only time in which the keyboards were asked counts: when the machine
+ * was busy elsewhere for a while, the key may be up long since.
  */
 #include "core.h"
 
@@ -39,7 +41,9 @@ unsigned long mdvmm_ms(void);
 
 static uint8_t last[8];
 static uint16_t repeat_sc;
-static uint32_t repeat_at;              /* next repeat, mdvmm_ms() */
+static uint32_t held_ms, repeat_at;     /* how long it is held; the next repeat */
+static uint32_t press_ms, press_ticks, repeats_logged;   /* diagnostics */
+static uint32_t tick_ms;                /* mdvmm_ms() at the last tick */
 static int logged;
 
 static void send(uint16_t sc, int release)
@@ -95,7 +99,10 @@ void usbkbd_report(const uint8_t *r)
       if (sc != 0x3a && sc != 0x45 && sc != 0x46)   /* locks do not repeat */
       {
         repeat_sc = sc;
-        repeat_at = mdvmm_ms() + REPEAT_DELAY;
+        held_ms = 0;
+        repeat_at = REPEAT_DELAY;
+        press_ms = (uint32_t)mdvmm_ms();
+        press_ticks = 0;
       }
     }
   memcpy(last, r, 8);
@@ -104,11 +111,22 @@ void usbkbd_report(const uint8_t *r)
 /* timer tick: typematic repeat of the last key held down */
 void usbkbd_tick(void)
 {
+  uint32_t now = (uint32_t)mdvmm_ms(), dt = now && tick_ms ? now - tick_ms : 55;
+
+  tick_ms = now;
   if (!repeat_sc)
     return;
-  if ((int32_t)(mdvmm_ms() - repeat_at) >= 0)
+  held_ms += dt > 110 ? 110 : dt;       /* at most two ticks' time between two looks */
+  press_ticks++;
+  if (held_ms >= repeat_at)
   {
+    if (repeat_at == REPEAT_DELAY && repeats_logged < 40)   /* the first of a key press */
+    {
+      repeats_logged++;
+      kprintf("usbkbd: key %02x repeats: held %u ms (%u ms by the clock, %u looks)\n", repeat_sc, held_ms,
+              now - press_ms, press_ticks);
+    }
     send(repeat_sc, 0);
-    repeat_at = mdvmm_ms() + REPEAT_RATE;
+    repeat_at = held_ms + REPEAT_RATE;
   }
 }

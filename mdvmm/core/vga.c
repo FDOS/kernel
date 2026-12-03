@@ -1,4 +1,4 @@
-/* MDVMM core - VGA mode 13h on the UEFI framebuffer
+/* MDVMM core - the VGA graphics modes on the UEFI framebuffer
  *
  * A UEFI machine has no video BIOS to set VGA modes, and often no VGA
  * hardware behind the legacy ports and A0000h either. For the mode DOS
@@ -19,15 +19,27 @@
  *    A0000h is unmapped then; every access faults and the instruction is
  *    run by the monitor (vgaemu.c). The picture's height and start come
  *    from the CRT controller's registers.
- * Not here: the 16 colour planar modes (0Dh-12h) and text in mode 13h.
- * One program at a time has the mode: the one on the display.
+ *  - the 16 colour modes 0Dh (320x200), 0Eh (640x200), 10h (640x350) and
+ *    12h (640x480): the same four planes, a bit of each per pixel, and the
+ *    attribute controller's 16 palette registers in front of the DAC.
+ *    Drawn only when video memory, a register or the palette changed.
+ *  - text through INT 10h in the graphics modes (the 8x16 font; 14 and 8
+ *    lines of it in the 350 and 200 line modes)
+ * Not here: split screen, pixel panning, blinking, the CGA modes 04h-06h
+ * and the monochrome ones 0Fh, 11h. One program at a time has the mode:
+ * the one on the display.
  */
 #include "core.h"
 
 #define VGA_LIN   0xA0000u
 #define VGA_PAGES 16
-#define W 320
-#define H 200
+
+static uint32_t W = 320, H = 200;       /* the mode's size */
+static uint8_t vmode = 0x13;
+static int ega;                         /* a 16 colour mode: planar, and through attr[] */
+static uint8_t attr[32], attr_idx;      /* attribute controller (3C0h) */
+static int attr_flip;                   /* its next write is data */
+static int dirty;                       /* planes or registers changed since the last picture */
 
 static int active, owner;
 static uint32_t pages[VGA_PAGES];
@@ -104,6 +116,47 @@ static void default_palette(void)
       }
   while (i < 256)
     set_dac(i++, 0, 0, 0);
+}
+
+/* the 16 colour modes: the palette registers and the DAC as a VGA BIOS
+   sets them. 200 line modes: registers 8-15 point at 10h-17h (the CGA
+   colours with intensity); the others at the EGA's 64 colours. */
+static void ega_palette(int lines200)
+{
+  static const uint8_t reg64[16] = { 0, 1, 2, 3, 4, 5, 0x14, 7, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f };
+  static const uint8_t cga[16][3] = {
+    { 0, 0, 0 }, { 0, 0, 42 }, { 0, 42, 0 }, { 0, 42, 42 }, { 42, 0, 0 }, { 42, 0, 42 }, { 42, 21, 0 },
+    { 42, 42, 42 }, { 21, 21, 21 }, { 21, 21, 63 }, { 21, 63, 21 }, { 21, 63, 63 }, { 63, 21, 21 },
+    { 63, 21, 63 }, { 63, 63, 21 }, { 63, 63, 63 } };
+  int i;
+
+  memset(attr, 0, sizeof(attr));
+  for (i = 0; i < 16; i++)
+    attr[i] = lines200 ? (uint8_t)(i < 8 ? i : 0x10 + (i - 8)) : reg64[i];
+  attr[0x10] = 0x01;
+  attr[0x12] = 0x0f;
+  for (i = 0; i < 64; i++)
+    if (lines200)
+    {
+      const uint8_t *c = cga[((i >> 4) & 1) << 3 | (i & 7)];
+      set_dac(i, c[0], c[1], c[2]);
+    }
+    else                                /* bits 0-2 blue green red: 2/3; bits 3-5: 1/3 */
+      set_dac(i, (uint8_t)(((i >> 2) & 1) * 42 + ((i >> 5) & 1) * 21),
+              (uint8_t)(((i >> 1) & 1) * 42 + ((i >> 4) & 1) * 21),
+              (uint8_t)((i & 1) * 42 + ((i >> 3) & 1) * 21));
+  for (i = 64; i < 256; i++)
+    set_dac(i, 0, 0, 0);
+}
+
+/* the DAC entry a 16 colour pixel value is shown with */
+static uint8_t attr_colour(int v)
+{
+  uint8_t c = attr[v & 15] & 0x3f;
+
+  if (attr[0x10] & 0x80)                /* bits 4, 5 from the colour select register */
+    c = (uint8_t)((c & 0x0f) | (attr[0x14] & 3) << 4);
+  return (uint8_t)(c | (attr[0x14] & 0x0c) << 4);
 }
 
 static void debug_ports(int on)
@@ -203,6 +256,7 @@ void vga_mem_write(uint32_t off, uint8_t v)
   uint8_t mask = seq[2] & 15, bitmask = gc[8], func = (gc[3] >> 3) & 3, rot = gc[3] & 7;
   int mode = gc[5] & 3, p;
 
+  dirty = 1;
   if (mode == 1)
   {
     for (p = 0; p < 4; p++)
@@ -253,12 +307,24 @@ int vga_active(void)
   return active;
 }
 
-/* INT 10h AH=00h with mode 13h: 1 if the mode is set */
-int vga_enter(int keep)
+/* INT 10h AH=00h with a graphics mode (0Dh, 0Eh, 10h, 12h, 13h; keep: bit
+   7 of the mode number, video memory is not cleared): 1 if the mode is set */
+int vga_enter(int mode, int keep)
 {
+  uint32_t w, h, lines, ya, xs;
   int i;
 
-  if (!boot.fb_phys || boot.fb_width < W || boot.fb_height < H)
+  switch (mode)
+  {
+    case 0x0d: w = 320; h = 200; break;
+    case 0x0e: w = 640; h = 200; break;
+    case 0x10: w = 640; h = 350; break;
+    case 0x12: w = 640; h = 480; break;
+    case 0x13: w = 320; h = 200; break;
+    default: return 0;
+  }
+  ya = mode == 0x0e ? 2 : 1;
+  if (!boot.fb_phys || boot.fb_width < w || boot.fb_height < h * ya)
     return 0;
   for (i = 0; i < VGA_PAGES; i++)
     if (!pages[i] && !(pages[i] = page_alloc()))
@@ -273,40 +339,59 @@ int vga_enter(int keep)
     }
     planes_mapped = 1;
   }
-  planar = 0;
+  W = w;
+  H = h;
+  vmode = (uint8_t)mode;
+  ega = mode != 0x13;
+  planar = ega;
   map_linear(1);
   if (!keep)
   {
     memset((void *)VGA_LIN, 0, VGA_PAGES * 4096);
     memset(plane_mem, 0, 0x40000);
   }
-  /* the registers as a VGA BIOS leaves them in mode 13h */
+  if (ega)
+    map_linear(0);                      /* every access through the planes */
+  /* the registers as a VGA BIOS leaves them */
   memset(seq, 0, sizeof(seq));
   memset(gc, 0, sizeof(gc));
   memset(crtc, 0, sizeof(crtc));
+  memset(latch, 0, sizeof(latch));
+  lines = h == 200 ? 400 : h;
   seq[2] = 0x0f;
-  seq[4] = 0x0e;                        /* chain-4 */
-  gc[5] = 0x40;
+  seq[4] = ega ? 0x06 : 0x0e;           /* chain-4 in mode 13h */
+  gc[5] = ega ? 0x00 : 0x40;
   gc[6] = 0x05;
   gc[7] = 0x0f;
   gc[8] = 0xff;
-  crtc[0x07] = 0x1f;
-  crtc[0x09] = 0x41;                    /* every line twice */
-  crtc[0x12] = 0x8f;                    /* 400 lines */
-  crtc[0x13] = 40;
-  crtc[0x14] = 0x40;
+  crtc[0x07] = (uint8_t)(0x10 | ((lines - 1) & 0x100) >> 7 | ((lines - 1) & 0x200) >> 3);
+  crtc[0x09] = mode == 0x13 ? 0x41 : h == 200 ? 0xc0 : 0x40;   /* 200 lines: every line twice */
+  crtc[0x12] = (uint8_t)(lines - 1);
+  crtc[0x13] = (uint8_t)(mode == 0x13 ? 40 : w / 16);
+  crtc[0x14] = mode == 0x13 ? 0x40 : 0x00;
   crtc[0x17] = 0xa3;
   shown_h = 0;
-  default_palette();
+  if (ega)
+    ega_palette(h == 200);
+  else
+  {
+    default_palette();
+    memset(attr, 0, sizeof(attr));
+    for (i = 0; i < 16; i++)
+      attr[i] = (uint8_t)i;
+    attr[0x10] = 0x41;
+  }
+  attr_idx = 0x20;
+  attr_flip = 0;
+  dirty = 1;
   widx = wsub = ridx = rsub = 0;
   owner = vm_current();
   if (!active)
     ports(1);
   active = 1;
   last_ms = 0;
-  kprintf("vga: mode 13h for session %d (%ux%u on the framebuffer)\n", owner,
-          W * (boot.fb_width / W < boot.fb_height / H ? boot.fb_width / W : boot.fb_height / H),
-          H * (boot.fb_width / W < boot.fb_height / H ? boot.fb_width / W : boot.fb_height / H));
+  xs = boot.fb_width / w < boot.fb_height / (h * ya) ? boot.fb_width / w : boot.fb_height / (h * ya);
+  kprintf("vga: mode %02xh for session %d (%ux%u on the framebuffer)\n", (unsigned)mode, owner, w * xs, h * ya * xs);
   return 1;
 }
 
@@ -318,6 +403,7 @@ void vga_leave(void)
     return;
   active = 0;
   planar = 0;
+  ega = 0;
   ports(0);
   for (i = 0; i < VGA_PAGES; i++)
     map_page(VGA_LIN + (uint32_t)i * 4096, VGA_LIN + (uint32_t)i * 4096, 7);
@@ -326,17 +412,20 @@ void vga_leave(void)
 /* the picture onto the framebuffer (from the timer tick) */
 void vga_tick(void)
 {
-  uint32_t *fb = (uint32_t *)FB_VIRT, pitch = boot.fb_pitch, s, x0, y0, x, y, k, now;
-  uint32_t h = H, start = 0, rowbytes = 80;
+  uint32_t *fb = (uint32_t *)FB_VIRT, pitch = boot.fb_pitch, xs, ys, ya, x0, y0, x, y, k, now;
+  uint32_t h = H, start = 0, rowbytes = W / 8;
   const uint8_t *src = (const uint8_t *)VGA_LIN;
+  uint32_t lut[16];
 
   if (!active || vm_current() != owner || !vm_has_focus())
     return;
   now = (uint32_t)mdvmm_ms();
   if (last_ms && now - last_ms < 30)
     return;
+  if (ega && !dirty && !pal_dirty && shown_h)
+    return;                             /* nothing new to show */
   last_ms = now ? now : 1;
-  if (planar)
+  if (planar && !ega)
   {
     /* the height: the last displayed line, by the lines a row is shown for */
     uint32_t lines = (crtc[0x12] | (uint32_t)(crtc[0x07] & 0x02) << 7 | (uint32_t)(crtc[0x07] & 0x40) << 3) + 1;
@@ -344,34 +433,55 @@ void vga_tick(void)
     h = lines / per_row;
     if (h < 100 || h > 600)
       h = H;
-    start = (uint32_t)crtc[0x0c] << 8 | crtc[0x0d];
-    rowbytes = crtc[0x13] ? crtc[0x13] * 2u : 80;
   }
-  s = boot.fb_width / W < boot.fb_height / h ? boot.fb_width / W : boot.fb_height / h;
-  if (!s)
+  if (planar)
+  {
+    start = (uint32_t)crtc[0x0c] << 8 | crtc[0x0d];
+    rowbytes = crtc[0x13] ? crtc[0x13] * 2u : W / 8;
+  }
+  ya = vmode == 0x0e ? 2 : 1;           /* 640x200: pixels twice as high as wide */
+  xs = boot.fb_width / W < boot.fb_height / (h * ya) ? boot.fb_width / W : boot.fb_height / (h * ya);
+  if (!xs)
     return;                             /* it does not fit */
-  if (h != shown_h || s != shown_s)
+  ys = xs * ya;
+  if (h != shown_h || xs != shown_s)
   {
     fbcon_clear();                      /* another size: what was around it goes */
     shown_h = h;
-    shown_s = s;
+    shown_s = xs;
   }
-  x0 = (boot.fb_width - W * s) / 2;
-  y0 = (boot.fb_height - h * s) / 2;
+  dirty = 0;
+  pal_dirty = 0;
+  for (k = 0; k < 16; k++)
+    lut[k] = pal[attr_colour((int)k)];
+  x0 = (boot.fb_width - W * xs) / 2;
+  y0 = (boot.fb_height - h * ys) / 2;
   for (y = 0; y < h; y++)
   {
-    uint32_t *row = fb + (y0 + y * s) * pitch + x0, *p = row;
+    uint32_t *row = fb + (y0 + y * ys) * pitch + x0, *p = row;
     uint32_t line = start + y * rowbytes;
-    for (x = 0; x < W; x++)
-    {
-      uint32_t c = pal[planar ? PLANE(x & 3, line + (x >> 2)) : src[y * W + x]];
-      for (k = 0; k < s; k++)
-        *p++ = c;
-    }
-    for (k = 1; k < s; k++)
-      memcpy(row + k * pitch, row, W * s * 4);
+    if (ega)
+      for (x = 0; x < W / 8; x++)
+      {
+        uint32_t b0 = PLANE(0, line + x), b1 = PLANE(1, line + x), b2 = PLANE(2, line + x), b3 = PLANE(3, line + x);
+        int bit;
+        for (bit = 7; bit >= 0; bit--)
+        {
+          uint32_t c = lut[((b0 >> bit) & 1) | ((b1 >> bit) & 1) << 1 | ((b2 >> bit) & 1) << 2 | ((b3 >> bit) & 1) << 3];
+          for (k = 0; k < xs; k++)
+            *p++ = c;
+        }
+      }
+    else
+      for (x = 0; x < W; x++)
+      {
+        uint32_t c = pal[planar ? PLANE(x & 3, line + (x >> 2)) : src[y * W + x]];
+        for (k = 0; k < xs; k++)
+          *p++ = c;
+      }
+    for (k = 1; k < ys; k++)
+      memcpy(row + k * pitch, row, W * xs * 4);
   }
-  pal_dirty = 0;
 }
 
 /* a port of the display card, read or written by a V86 program (through
@@ -380,7 +490,7 @@ int vga_port_out(uint16_t port, int size, uint32_t v)
 {
   if (!active || port < 0x3c0 || port > 0x3da || (port > 0x3cf && port != 0x3d4 && port != 0x3d5 && port != 0x3da))
     return 0;
-  if (size != 1)
+  if (size != 1 && port != 0x3c0)
   {
     /* index and data in one word, as programs write the sequencer, the
        graphics and the CRT controller */
@@ -390,16 +500,29 @@ int vga_port_out(uint16_t port, int size, uint32_t v)
   }
   switch (port)
   {
+    case 0x3c0:                         /* attribute controller: index, then data */
+      if (!attr_flip)
+        attr_idx = (uint8_t)v;
+      else
+      {
+        attr[attr_idx & 31] = (uint8_t)v;
+        dirty = 1;
+      }
+      attr_flip = !attr_flip;
+      break;
     case 0x3c4: seq_idx = (uint8_t)(v & 7); break;
     case 0x3c5:
       seq[seq_idx] = (uint8_t)v;
-      if (seq_idx == 4)
+      if (seq_idx == 4 && !ega)
         set_planar(!(v & 8));
       break;
     case 0x3ce: gc_idx = (uint8_t)(v & 15); break;
     case 0x3cf: gc[gc_idx] = (uint8_t)v; break;
     case 0x3d4: crtc_idx = (uint8_t)(v & 31); break;
-    case 0x3d5: crtc[crtc_idx] = (uint8_t)v; break;
+    case 0x3d5:
+      crtc[crtc_idx] = (uint8_t)v;
+      dirty = 1;
+      break;
     case 0x3c7:
       ridx = (int)(v & 255);
       rsub = 0;
@@ -438,6 +561,8 @@ int vga_port_in(uint16_t port, int size, uint32_t *v)
     return 1;
   switch (port)
   {
+    case 0x3c0: *v = attr_idx; break;
+    case 0x3c1: *v = attr[attr_idx & 31]; break;
     case 0x3c4: *v = seq_idx; break;
     case 0x3c5: *v = seq[seq_idx]; break;
     case 0x3ce: *v = gc_idx; break;
@@ -456,7 +581,10 @@ int vga_port_in(uint16_t port, int size, uint32_t *v)
         rsub = 0;
       }
       break;
-    case 0x3da: *v = status(); break;
+    case 0x3da:
+      *v = status();
+      attr_flip = 0;                    /* the attribute controller takes an index next */
+      break;
   }
   return 1;
 }
@@ -523,7 +651,172 @@ int vga_debug(struct frame *f, const uint8_t *code, const uint8_t *esi_byte, int
   return 1;                             /* (also one with nothing to say: not the client's) */
 }
 
-/* INT 10h in mode 13h. 1 if the function was done here. */
+/* ---------------------------------------------------------------- */
+/* INT 10h in the graphics modes                                    */
+
+extern const uint8_t font8x16[4096];
+
+static uint32_t char_h(void)
+{
+  return H == 200 ? 8 : H == 350 ? 14 : 16;
+}
+
+/* line r of a character: the 8x16 font, for 14 lines without its first and
+   last one, for 8 lines two of its lines in one */
+static uint8_t glyph_row(uint8_t ch, uint32_t r)
+{
+  const uint8_t *g = font8x16 + ch * 16;
+
+  switch (char_h())
+  {
+    case 8: return g[r * 2] | g[r * 2 + 1];
+    case 14: return g[r + 1];
+    default: return g[r];
+  }
+}
+
+static void put_pixel(uint32_t x, uint32_t y, uint8_t c)
+{
+  if (x >= W || y >= H)
+    return;
+  if (ega)
+  {
+    uint32_t off = y * (W / 8) + x / 8;
+    uint8_t m = (uint8_t)(0x80 >> (x & 7));
+    int p;
+    for (p = 0; p < 4; p++)
+      if (c & 0x80)                     /* XOR with what is there */
+        PLANE(p, off) ^= (c >> p) & 1 ? m : 0;
+      else
+        PLANE(p, off) = (uint8_t)((PLANE(p, off) & ~m) | ((c >> p) & 1 ? m : 0));
+    dirty = 1;
+  }
+  else if (!planar)
+    *(uint8_t *)(VGA_LIN + y * W + x) = c;
+}
+
+static uint8_t get_pixel(uint32_t x, uint32_t y)
+{
+  if (x >= W || y >= H)
+    return 0;
+  if (ega)
+  {
+    uint32_t off = y * (W / 8) + x / 8;
+    int bit = 7 - (int)(x & 7);
+    return (uint8_t)(((PLANE(0, off) >> bit) & 1) | ((PLANE(1, off) >> bit) & 1) << 1 |
+                     ((PLANE(2, off) >> bit) & 1) << 2 | ((PLANE(3, off) >> bit) & 1) << 3);
+  }
+  return planar ? 0 : *(uint8_t *)(VGA_LIN + y * W + x);
+}
+
+/* a character at a text position: its colour on the background 0 (bit 7
+   of the colour in the 16 colour modes: XOR) */
+static void draw_char(uint32_t col, uint32_t row, uint8_t ch, uint8_t colour)
+{
+  uint32_t r, x, ch_h = char_h();
+
+  if (col >= W / 8 || row >= H / ch_h || (planar && !ega))
+    return;
+  for (r = 0; r < ch_h; r++)
+  {
+    uint8_t bits = glyph_row(ch, r);
+    uint32_t y = row * ch_h + r;
+    if (ega)
+    {
+      uint32_t off = y * (W / 8) + col;
+      int p;
+      for (p = 0; p < 4; p++)
+        if (colour & 0x80)
+          PLANE(p, off) ^= (colour >> p) & 1 ? bits : 0;
+        else
+          PLANE(p, off) = (colour >> p) & 1 ? bits : 0;
+    }
+    else
+      for (x = 0; x < 8; x++)
+        *(uint8_t *)(VGA_LIN + y * W + col * 8 + x) = bits & (0x80 >> x) ? colour : 0;
+  }
+  dirty = 1;
+}
+
+/* text lines r0..r1, columns c0..c1, moved by n lines (0: all), up or
+   down; what becomes free gets the colour fill */
+static void scroll_text(uint32_t r0, uint32_t c0, uint32_t r1, uint32_t c1, uint32_t n, int up, uint8_t fill)
+{
+  uint32_t ch_h = char_h(), rows = H / ch_h, cols = W / 8, y0, y1, dy, y, i, width, unit = ega ? 1 : 8;
+  int p;
+
+  if (planar && !ega)
+    return;
+  if (r1 >= rows)
+    r1 = rows - 1;
+  if (c1 >= cols)
+    c1 = cols - 1;
+  if (r0 > r1 || c0 > c1)
+    return;
+  y0 = r0 * ch_h;
+  y1 = (r1 + 1) * ch_h;                 /* past the last pixel line */
+  dy = n == 0 || n > r1 - r0 + 1 ? y1 - y0 : n * ch_h;
+  width = (c1 - c0 + 1) * unit;
+  for (i = 0; i < y1 - y0; i++)
+  {
+    uint32_t from;
+    int blank;
+    y = up ? y0 + i : y1 - 1 - i;
+    blank = up ? y + dy >= y1 : y < y0 + dy;
+    from = up ? y + dy : y - dy;
+    if (ega)
+      for (p = 0; p < 4; p++)
+      {
+        uint8_t *d = &PLANE(p, y * cols + c0);
+        if (blank)
+          memset(d, (fill >> p) & 1 ? 0xff : 0, width);
+        else
+          memcpy(d, &PLANE(p, from * cols + c0), width);
+      }
+    else
+    {
+      uint8_t *d = (uint8_t *)(VGA_LIN + y * W + c0 * 8);
+      if (blank)
+        memset(d, fill, width);
+      else
+        memcpy(d, (uint8_t *)(VGA_LIN + from * W + c0 * 8), width);
+    }
+  }
+  dirty = 1;
+}
+
+/* a character as on a teletype, at the cursor of page 0 (BIOS data area) */
+static void teletype(uint8_t ch, uint8_t colour)
+{
+  uint8_t *cur = rm_ptr(0x40, 0x50);     /* column, row */
+  uint32_t cols = W / 8, rows = H / char_h();
+
+  serial_putc(ch);
+  switch (ch)
+  {
+    case 7: return;
+    case 8:
+      if (cur[0])
+        cur[0]--;
+      return;
+    case 13: cur[0] = 0; return;
+    case 10: cur[1]++; break;
+    default:
+      draw_char(cur[0], cur[1], ch, colour);
+      if (++cur[0] >= cols)
+      {
+        cur[0] = 0;
+        cur[1]++;
+      }
+  }
+  if (cur[1] >= rows)
+  {
+    scroll_text(0, 0, rows - 1, cols - 1, 1, 1, 0);
+    cur[1] = (uint8_t)(rows - 1);
+  }
+}
+
+/* INT 10h in a graphics mode. 1 if the function was done here. */
 int vga_int10(struct frame *f)
 {
   uint8_t ah = *((uint8_t *)&f->eax + 1), al = *(uint8_t *)&f->eax;
@@ -536,20 +829,75 @@ int vga_int10(struct frame *f)
   switch (ah)
   {
     case 0x0c:                          /* write pixel */
-      if (cx < W && dx < H)
-        *(uint8_t *)(VGA_LIN + dx * W + cx) = al;
+      put_pixel(cx, dx, al);
       return 1;
     case 0x0d:                          /* read pixel */
-      *(uint8_t *)&f->eax = cx < W && dx < H ? *(uint8_t *)(VGA_LIN + dx * W + cx) : 0;
+      *(uint8_t *)&f->eax = get_pixel(cx, dx);
       return 1;
-    case 0x0e:                          /* text: not in this mode */
-    case 0x09:
+    case 0x0e:                          /* teletype, colour BL */
+      teletype(al, (uint8_t)bx);
+      return 1;
+    case 0x09:                          /* CX times a character at the cursor, colour BL */
     case 0x0a:
-    case 0x13:
+      p = rm_ptr(0x40, 0x50);
+      for (i = 0; i < cx; i++)
+        draw_char((uint32_t)p[0] + (uint32_t)i, p[1], al, (uint8_t)bx);
+      return 1;
+    case 0x13:                          /* a string at DH, DL: ES:BP, CX characters */
+    {
+      const uint8_t *str = rm_ptr((uint16_t)f->es, (uint16_t)f->ebp);
+      uint8_t *cur = rm_ptr(0x40, 0x50), col = cur[0], row = cur[1];
+      cur[0] = (uint8_t)dx;
+      cur[1] = (uint8_t)(dx >> 8);
+      for (i = 0; i < cx; i++)
+      {
+        uint8_t ch = *str++, colour = (uint8_t)bx;
+        if (al & 2)
+          colour = *str++;
+        teletype(ch, colour);
+      }
+      if (!(al & 1))
+      {
+        cur[0] = col;
+        cur[1] = row;
+      }
+      return 1;
+    }
+    case 0x06:                          /* scroll a window up, down: AL lines, CH,CL - DH,DL */
+    case 0x07:
+      scroll_text(cx >> 8, cx & 255, dx >> 8, dx & 255, al, ah == 6, (uint8_t)(bx >> 8));
+      return 1;
+    case 0x08:                          /* read the character at the cursor: not known */
+      f->eax &= ~0xffffu;
+      return 1;
+    case 0x0b:                          /* CGA palette, border */
       return 1;
     case 0x10:
       switch (al)
       {
+        case 0x00:                      /* palette register BL = BH */
+          attr[bx & 31] = (uint8_t)(bx >> 8);
+          dirty = 1;
+          return 1;
+        case 0x01:                      /* border */
+          attr[0x11] = (uint8_t)(bx >> 8);
+          return 1;
+        case 0x02:                      /* all 16 registers and the border from ES:DX */
+          memcpy(attr, rm_ptr((uint16_t)f->es, dx), 16);
+          attr[0x11] = *(const uint8_t *)rm_ptr((uint16_t)f->es, (uint16_t)(dx + 16));
+          dirty = 1;
+          return 1;
+        case 0x07:                      /* read register BL */
+          *((uint8_t *)&f->ebx + 1) = attr[bx & 31];
+          return 1;
+        case 0x08:
+          *((uint8_t *)&f->ebx + 1) = attr[0x11];
+          return 1;
+        case 0x09:
+          p = rm_ptr((uint16_t)f->es, dx);
+          memcpy(p, attr, 16);
+          p[16] = attr[0x11];
+          return 1;
         case 0x10:                      /* set one colour: BX, DH red, CH green, CL blue */
           set_dac(bx, (uint8_t)(dx >> 8), (uint8_t)(cx >> 8), (uint8_t)cx);
           return 1;

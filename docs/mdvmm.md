@@ -304,12 +304,17 @@ BIOS does, and loads the kernel.
 - UEFI boot: the boot floppy is a RAM copy of the image (writes are
   lost; hard disks are real); USB keyboards only on root ports (no
   hubs, no hotplug), no USB mice; of the VGA modes text, mode 13h (320x200, 256
-  colours) and its unchained relatives ("mode X": four planes, page
-  flipping, 320x240) - `core/vga.c`: the monitor is the display card, the
-  picture is drawn enlarged on the framebuffer; a DPMI client's access to
-  the card's ports is caught with I/O breakpoints; in the planar modes
-  A0000h is unmapped and `core/vgaemu.c` runs the instructions that touch
-  it. Not the 16 colour planar modes; the framebuffer must be below 4 GB
+  colours), its unchained relatives ("mode X": four planes, page
+  flipping, 320x240) and the 16 colour modes 0Dh, 0Eh, 10h and 12h (up to
+  640x480; palette registers of the attribute controller, BIOS pixels and
+  text in the graphics modes) - `core/vga.c`: the monitor is the display
+  card, the picture is drawn enlarged on the framebuffer; a DPMI client's
+  access to the card's ports is caught with I/O breakpoints; in the planar
+  modes A0000h is unmapped and `core/vgaemu.c` runs the instructions that
+  touch it. Not: split screen, pixel panning, blinking, the CGA modes
+  04h-06h, the monochrome modes, the VGA's fonts in memory (text in
+  graphics modes uses the monitor's 8x16 font, cut to 14 and 8 lines);
+  the framebuffer must be below 4 GB
   and 32 bpp RGB/BGR; no ISA DMA (no bounce buffer below 16 MB).
 - Sessions: graphics modes are not virtualized (a session that is not on
   the display waits when it sets one; a DPMI client's mode set through

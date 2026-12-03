@@ -383,17 +383,19 @@ static void int10(struct frame *f)
   switch (AH(f))
   {
     case 0x00:
-      if ((AL(f) & 0x7f) == 0x13 && vm_has_focus() && vga_enter(AL(f) & 0x80))
+      if (vm_has_focus() && vga_enter(AL(f) & 0x7f, AL(f) & 0x80))
       {
-        /* 320x200, 256 colours: the monitor is the display card (vga.c) */
+        /* a graphics mode: the monitor is the display card (vga.c) */
+        int mode = AL(f) & 0x7f, lines = mode == 0x12 ? 480 : mode == 0x10 ? 350 : 200;
+        int height = lines == 200 ? 8 : lines == 350 ? 14 : 16;
         graphics(1);
-        BDA8(0x49) = 0x13;
-        BDA16(0x4a) = 40;
-        BDA16(0x4c) = 0x2000;
+        BDA8(0x49) = (uint8_t)mode;
+        BDA16(0x4a) = mode == 0x0d || mode == 0x13 ? 40 : 80;
+        BDA16(0x4c) = mode == 0x13 || mode == 0x0d ? 0x2000 : mode == 0x0e ? 0x4000 : 0xa000;
         BDA16(0x4e) = 0;
         BDA8(0x62) = 0;
-        BDA8(0x84) = 24;
-        BDA16(0x85) = 8;
+        BDA8(0x84) = (uint8_t)(lines / height - 1);
+        BDA16(0x85) = (uint16_t)height;
         for (i = 0; i < 8; i++)
           BDA16(0x50 + i * 2) = 0;
         AL(f) = 0x20;
@@ -443,7 +445,7 @@ static void int10(struct frame *f)
       break;
     case 0x0f:
       AL(f) = BDA8(0x49);
-      AH(f) = COLS;
+      AH(f) = (uint8_t)BDA16(0x4a);
       BH(f) = BDA8(0x62);
       break;
     case 0x11:
