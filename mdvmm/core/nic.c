@@ -51,6 +51,7 @@ struct nq {
   int head, count;
   uint32_t last_poll;
   int polled;
+  uint32_t got, dropped, sent;          /* frames: queued for it, lost at a full queue, sent by it */
 };
 struct flow {
   uint8_t used, proto, ses;
@@ -61,6 +62,8 @@ static struct nq nq[MAX_SESSIONS];
 static struct flow flows[NFLOWS];
 static struct { uint16_t port; uint8_t used, ses; } listeners[NLISTEN];
 static uint32_t flow_clock;
+static uint32_t send_failed;
+static uint32_t unclaimed;              /* frames received that no session took */
 
 static int net_on(int s)
 {
@@ -186,7 +189,11 @@ static void enqueue(int s, const uint8_t *fr, int len)
   int at;
 
   if (q->count == NQ)
+  {
+    q->dropped++;
     return;                             /* full: dropped, as on a busy card */
+  }
+  q->got++;
   at = (q->head + q->count++) % NQ;
   q->len[at] = (uint16_t)len;
   memcpy(q->data[at], fr, (uint32_t)len);
@@ -196,17 +203,39 @@ static void enqueue(int s, const uint8_t *fr, int len)
 static void pump(struct nic *n)
 {
   static uint8_t fr[1514];
-  int len, i, s, to;
+  int len, i, s, to, any;
 
   for (i = 0; i < 16 && (len = n->recv(n, fr, sizeof(fr))) > 0; i++)
   {
     to = inbound(fr, len);
     if (to >= 0 && !net_on(to))
       to = -1;                          /* its program is gone */
-    for (s = 0; s < MAX_SESSIONS; s++)
+    for (s = 0, any = 0; s < MAX_SESSIONS; s++)
       if (to < 0 ? net_on(s) : s == to)
+      {
         enqueue(s, fr, len);
+        any = 1;
+      }
+    if (!any)
+      unclaimed++;
   }
+}
+
+/* the cards' and the sessions' network state into the log */
+void nic_debug(void)
+{
+  int i, s, nf = 0;
+
+  for (i = 0; i < nnic; i++)
+    if (nics[i]->debug)
+      nics[i]->debug(nics[i]);
+  for (i = 0; i < NFLOWS; i++)
+    nf += flows[i].used;
+  for (s = 0; s < MAX_SESSIONS; s++)
+    if (nq[s].polled)
+      kprintf("nic: session %d: asked %u ticks ago, %d frames wait, %u received, %u lost (queue full), %u sent\n",
+              s, vm_ticks() - nq[s].last_poll, nq[s].count, nq[s].got, nq[s].dropped, nq[s].sent);
+  kprintf("nic: %d connections known, frames no session took: %u, sends failed: %u\n", nf, unclaimed, send_failed);
 }
 
 void nic_register(struct nic *n)
@@ -293,8 +322,14 @@ void nic_api(struct frame *f)
         set_cf(f, 1);
         return;
       }
-      set_cf(f, outbound(vm_current(), buf, len) ? n->send(n, buf, len) : 0);
+    {
+      int bad = outbound(vm_current(), buf, len) ? n->send(n, buf, len) : 0;
+      nq[vm_current()].sent++;
+      if (bad)
+        send_failed++;
+      set_cf(f, bad);
       return;
+    }
     case 0x12:
       buf = rm_ptr(f->es, 0) + DI(f);
     {
@@ -315,8 +350,7 @@ void nic_api(struct frame *f)
       return;
     }
     case 0x13:
-      if (n->debug)
-        n->debug(n);
+      nic_debug();
       vm_debug();                       /* and where the sessions are */
       set_cf(f, 0);
       return;

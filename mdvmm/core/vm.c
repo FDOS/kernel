@@ -34,7 +34,6 @@ struct session {
   uint32_t vram[VRAM_PAGES];            /* shadow video pages */
   uint32_t inst;                        /* linear address of instance copy */
   uint32_t tick_mark;
-  int idle;                             /* gave up the CPU since the last timer tick */
   uint32_t owed;                        /* timer ticks it missed and still gets */
   int tick_busy;                        /* the handler of one of those runs */
   uint32_t tick_since;
@@ -80,6 +79,7 @@ static int cur, focus, nsessions = 1;
 static int want = -1;                   /* session to switch to */
 static uint32_t ticks;                  /* timer interrupts */
 static uint32_t slice_start;            /* when the running session got the CPU (ms) */
+static uint32_t idle_streak;            /* sessions that gave up the CPU one after the other */
 
 /* The time in units of a normal timer tick (55 ms), for the monitor's own
    timeouts and time slices. Not the count of timer interrupts: programs
@@ -96,6 +96,7 @@ static uint32_t tnow(void)
 }
 static uint32_t crit;                   /* critical section depth */
 static int kbd_ctrl, kbd_alt;
+static int kbc_planted;                 /* a scancode put into the keyboard controller (kbc_plant) */
 static int vm_trace;                    /* log every session switch */
 static int latch_valid;                 /* port 60h replay */
 static uint8_t latch;
@@ -341,6 +342,12 @@ void vm_tick_done(void)
 void vm_debug(void)
 {
   int n;
+  uint8_t irr;
+
+  outb(0x20, 0x0a);
+  irr = inb(0x20);
+  kprintf("vm: interrupts: mask %02x, requested %02x, in service %04x, pending %x, IF %u, hold %d, "
+          "scancode planted %d\n", inb(0x21), irr, pic_isr(), vm1.pending, vm1.vif, vm_hold, kbc_planted);
 
   for (n = 0; n < MAX_SESSIONS; n++)
   {
@@ -471,6 +478,91 @@ static int next_session(void)
   return cur;
 }
 
+/* a scancode into a session's queue */
+static void kq_put(int n, uint8_t sc)
+{
+  struct session *s = &ses[n];
+  int next = (s->kq_tail + 1) % KQ_SIZE;
+
+  if (next != s->kq_head)
+  {
+    s->kq[s->kq_tail] = sc;
+    s->kq_tail = next;
+  }
+  else
+    kprintf("kbd: session %d does not take its keystrokes, scancode %02x dropped\n", n, sc);
+}
+
+/* A DPMI client's own keyboard interrupt handler reads port 60h itself,
+   and the monitor does not see it: clients have I/O privilege. (Every
+   DJGPP program has such a handler, for Ctrl+C; games have theirs.) What
+   the controller holds then must be the scancode the handler is called
+   for - a later one that waits there already would be read in its place
+   and be lost. So the scancode is planted in the controller: the keyboard
+   interface off (ADh), what waits there into the queue, then "write
+   keyboard output buffer" (D2h) with the scancode; kbc_unplant() undoes
+   it when the handler has returned. (The controller raises the keyboard
+   interrupt for the planted byte: vm_kbd() lets it pass.)
+   0: not now (a mouse byte is in the controller: the mouse's handler
+   takes it first). No controller (USB keyboards only): nothing to do,
+   the handler then reads nothing of use. */
+
+static void kbc_ready(void)
+{
+  int i;
+
+  for (i = 0; i < 20000 && (inb(0x64) & 2); i++)
+    ;
+}
+
+static int kbc_plant(uint8_t sc)
+{
+  uint8_t st = inb(0x64);
+  int i;
+
+  if (st == 0xff)
+    return 1;
+  if ((st & 0x21) == 0x21)
+    return 0;
+  kbc_ready();
+  outb(0x64, 0xad);
+  for (i = 0; i < 16 && ((st = inb(0x64)) & 0x21) == 0x01; i++)
+  {
+    uint8_t b = inb(0x60);
+    switch (b & 0x7f)
+    {
+      case 0x1d: kbd_ctrl = !(b & 0x80); break;
+      case 0x38: kbd_alt = !(b & 0x80); break;
+    }
+    kq_put(cur, b);
+  }
+  if ((st & 0x21) == 0x21)              /* a mouse byte came in: not now */
+  {
+    kbc_ready();
+    outb(0x64, 0xae);
+    return 0;
+  }
+  kbc_ready();
+  outb(0x64, 0xd2);
+  kbc_ready();
+  outb(0x60, sc);
+  for (i = 0; i < 20000 && !(inb(0x64) & 1); i++)
+    ;
+  kbc_planted = 1;
+  return 1;
+}
+
+static void kbc_unplant(void)
+{
+  if (!kbc_planted)
+    return;
+  kbc_planted = 0;
+  if ((inb(0x64) & 0x21) == 0x01)
+    inb(0x60);                          /* not read by the handler: taken back */
+  kbc_ready();
+  outb(0x64, 0xae);
+}
+
 /* Give the running session its next queued keystroke: a keyboard
    interrupt of its own (in protected mode - a DPMI client - through the
    client's IRQ1 path), with the scancode at port 60h. One at a time, as
@@ -483,11 +575,16 @@ static void kbd_inject(struct frame *f)
   int pm = !(f->eflags & EFL_VM);
 
   if (s->kbd_busy && tnow() - s->kbd_since > 9)
+  {
     s->kbd_busy = 0;
+    kbc_unplant();
+  }
   if (vm_hold || s->kq_head == s->kq_tail || s->kbd_busy || latch_ok() || pic_isr())
     return;
   if (pm ? !(f->eflags & EFL_IF) : !vm1.vif)
     return;
+  if (dpmi_irq_hooked(1) && !kbc_plant(s->kq[s->kq_head]))
+    return;                             /* later */
   latch = s->kq[s->kq_head];
   s->kq_head = (s->kq_head + 1) % KQ_SIZE;
   latch_valid = 1;
@@ -504,6 +601,8 @@ static void kbd_inject(struct frame *f)
 void vm_kbd_done(void)
 {
   ses[cur].kbd_busy = 0;
+  latch_valid = 0;                      /* read or not: that keystroke is done */
+  kbc_unplant();
 }
 
 void vm_kbd_next(struct frame *f)
@@ -581,59 +680,49 @@ void vm_poll(struct frame *f)
 /* timer interrupt (IRQ0 pending, not yet delivered) */
 void vm_tick(struct frame *f)
 {
-  int n;
-
   ticks++;
   if (nsessions < 2)
     return;
-  for (n = 0; n < MAX_SESSIONS; n++)
-    ses[n].idle = 0;                    /* a new tick: every session gets a look */
   if (want == cur || (want >= 0 && !ses[want].used))
     want = -1;                          /* nothing to switch to */
   if (tnow() - slice_start >= SLICE_TICKS && want < 0)
+  {
     want = next_session();
+    idle_streak = 0;                    /* this one had work for all of its time slice */
+  }
   if (want >= 0 && want != cur && ses[want].used && switchable(f, 1))
+  {
+    /* this timer interrupt goes to the next session: the one that leaves
+       gets it later (it is back within the same tick when the others are
+       idle, and would never see a timer interrupt while it has work) */
+    if (ses[cur].owed < 36)
+      ses[cur].owed++;
     switch_to(f, want, 1);
+  }
 }
 
 /* the running session gives up the CPU (idle, HLT) */
 void vm_yield(struct frame *f)
 {
-  int i, n;
-
   if (nsessions < 2)
     return;
-  /* To a session that has not given up the CPU itself since the last
-     timer tick. If all have, nobody has work: the CPU rests until the next
-     interrupt instead of going round the idle sessions (on DOS boots every
-     switch copies the sessions' memory). */
-  ses[cur].idle = 1;
-  if (want < 0)
-    for (i = 1; i < MAX_SESSIONS; i++)
-    {
-      n = (cur + i) % MAX_SESSIONS;
-      if (ses[n].used && !ses[n].idle)
-      {
-        want = n;
-        break;
-      }
-    }
-  if (want < 0)
+  /* Round the sessions as ever. But when all have given up the CPU in
+     turn, none of them between two interrupts having run its time slice
+     out, nobody has work: the CPU rests until the next interrupt before
+     the next round (on DOS boots every switch copies the sessions' memory,
+     and the machine did little else). */
+  if (++idle_streak >= (uint32_t)nsessions && !vm_hold && (f->eflags & EFL_VM) && vm1.vif && !vm1.pending &&
+      !vm_key_pending() && want < 0)
   {
-    if (vm_hold)
-      return;                           /* (not a live frame: a DPMI host call) */
-    if ((f->eflags & EFL_VM) && vm1.vif && !vm1.pending && !vm_key_pending())
-    {
-      __asm__ volatile("sti; hlt; cli" ::: "memory");
-      /* something happened (a timer tick is not counted while the monitor
-         itself waits): every session gets a look again */
-      for (n = 0; n < MAX_SESSIONS; n++)
-        ses[n].idle = 0;
-      v86_deliver(f);                   /* what woke the CPU */
-    }
-    kbd_inject(f);
-    return;
+    uint16_t at = (uint16_t)f->eip, cs = (uint16_t)f->cs;
+    idle_streak = 0;
+    __asm__ volatile("sti; hlt; cli" ::: "memory");
+    v86_deliver(f);                     /* what woke the CPU */
+    if ((uint16_t)f->eip != at || (uint16_t)f->cs != cs)
+      return;                           /* its handler runs first */
   }
+  if (want < 0)
+    want = next_session();
   vm_poll(f);
 }
 
@@ -682,12 +771,18 @@ static void set_focus(int n)
    the session's handler). */
 int vm_kbd(struct frame *f, int inject)
 {
-  struct session *s;
   uint8_t sc;
-  int next;
 
   if (!registered)
     return 0;
+  if (kbc_planted || (inb(0x64) & 0x21) != 0x01)
+  {
+    /* the planted scancode's interrupt, or nothing of the keyboard's is
+       there: taken already (kbc_plant) */
+    outb(0x20, 0x61);
+    vm1.pending &= ~2u;
+    return 1;
+  }
   sc = inb(0x60);
   outb(0x20, 0x61);                     /* EOI IRQ1 ourselves */
   vm1.pending &= ~2u;
@@ -703,18 +798,11 @@ int vm_kbd(struct frame *f, int inject)
   }
   if (kbd_ctrl && kbd_alt && sc == 0x58)                  /* F12: the sessions' state to the log */
   {
+    nic_debug();
     vm_debug();
     return 1;
   }
-  s = &ses[focus];
-  next = (s->kq_tail + 1) % KQ_SIZE;
-  if (next != s->kq_head)
-  {
-    s->kq[s->kq_tail] = sc;
-    s->kq_tail = next;
-  }
-  else
-    kprintf("kbd: session %d does not take its keystrokes, scancode %02x dropped\n", focus, sc);
+  kq_put(focus, sc);
   if (focus != cur && nsessions > 1)
     want = focus;
   else if (inject)

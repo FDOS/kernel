@@ -180,7 +180,14 @@ COMSPEC; session 0 is the original DOS.
   own) and gives it to the session on the display as a keyboard interrupt
   of its own - the scancode at port 60h, the controller's status saying
   so, one keystroke at a time (not before the handler of the one before
-  has returned).
+  has returned). A 32-bit program's own keyboard handler reads the
+  controller itself, unseen by the monitor (DPMI clients have I/O
+  privilege; every DJGPP program has such a handler, for Ctrl+C): for it
+  the scancode is put into the controller (keyboard interface off, what
+  waits there into the queue, command D2h), or the handler would take the
+  next waiting one in its place and that keystroke would be lost. Needs a
+  keyboard controller: on machines with USB keyboards only, such handlers
+  read nothing of use (DOS and BIOS keyboard input are not affected).
 - Text mode video: the focused session owns B8000h, the others write to
   shadow pages.
 - DOS boots (the machine's own BIOS), "flat" sessions: memory below 640K
@@ -272,7 +279,8 @@ The core then sets up a PC (`bios.c`):
   which reach the focused session as a virtual IRQ1 with the byte at
   port 60h (`vm_key`), so INT 09h hooks see them as PS/2 keys and the
   session hotkeys work. The last key held repeats after 500 ms, about
-  9 per second. Not yet: hubs, hotplug, keyboard LEDs.
+  9 per second. (by the clock, not by timer ticks: every session has
+  its ticks, and missed ones come in a burst). Not yet: hubs, hotplug, keyboard LEDs.
 - USB mice (HID boot protocol) feed an INT 33h mouse driver
   (`mouse.c`); `MDVMM` installs it after DOS has started (DOS resets
   INT 33h). See `docs/gui.md`.

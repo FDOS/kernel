@@ -565,7 +565,7 @@ static void chan_request(struct conn *c, struct buf *p)
          runs, also the commands of a batch file (a redirected batch file
          alone does not pass it on). No space before ">": ECHO would
          write it. */
-      snprintf(line, sizeof(line), "%%COMSPEC%% /C %s>%s", cmd, ch->outfile);
+      snprintf(line, sizeof(line), "%%COMSPEC%% /F /C %s>%s", cmd, ch->outfile);
 #else
       snprintf(line, sizeof(line), "%s > %s", cmd, ch->outfile);   /* sh: "3>" is fd 3 */
 #endif

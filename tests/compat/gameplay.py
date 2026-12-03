@@ -21,6 +21,36 @@ def mon(sock, cmd):
         pass
 
 
+def tick_byte(sock):
+    """The low byte of the BIOS tick count (0040:006C); None if not read."""
+    try:
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(2)
+        s.connect(sock)
+        time.sleep(0.2)
+        s.recv(65536)
+        s.sendall(b"x /1xb 0x46c\n")
+        time.sleep(0.3)
+        d = s.recv(65536).decode("latin1")
+        s.close()
+        return int(d.split("0x")[-1].split()[0], 16)
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def safe_moment(sock):
+    """The game measures the machine's speed when it starts: it waits for
+    the tick count's low byte to go up by 5, taking the byte for a signed
+    number - from 123 to 127 on that never comes, and the game hangs (on
+    any PC, one start in fifty). So the key that starts it is pressed while
+    the byte is small."""
+    for i in range(60):
+        b = tick_byte(sock)
+        if b is None or b < 0x40:
+            return
+        time.sleep(0.5)
+
+
 def size(path):
     try:
         with open(path, "rb") as f:
@@ -53,6 +83,7 @@ def main():
         mon(sock, "screendump " + probe)
         if graphics(log, probe):
             break
+        safe_moment(sock)
         mon(sock, "sendkey ret")
         time.sleep(4)
     else:

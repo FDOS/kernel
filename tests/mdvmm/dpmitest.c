@@ -136,6 +136,13 @@ static void t_timer(void)
     }
   check(_farpeekl(_dos_ds, 0x46c) - t0 >= 6, "BIOS ticks advance (chained to RM)");
   check(ticks >= 5, "PM handler saw the timer interrupts");
+  if (_farpeekl(_dos_ds, 0x46c) - t0 < 6 || ticks < 5)
+  {
+    /* the monitor's state into its log (INT 2Fh AX=DE13h) */
+    printf("       %lu rounds, %lu BIOS ticks, %d in the handler\n", n, _farpeekl(_dos_ds, 0x46c) - t0, (int)ticks);
+    regs.x.ax = 0xde13;
+    __dpmi_int(0x2f, &regs);
+  }
   _go32_dpmi_set_protected_mode_interrupt_vector(8, &old);
 }
 

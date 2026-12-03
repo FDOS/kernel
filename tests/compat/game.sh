@@ -91,7 +91,29 @@ play() {   # play name qemu...: pictures into $WORK/name-NN.ppm
   rm -f debug.log mon.sock
   "$@" -display none -debugcon file:debug.log -monitor unix:mon.sock,server,nowait -no-reboot </dev/null &
   QPID=$!
-  python3 "$HERE/gameplay.py" debug.log mon.sock "$WORK/$name" || true
+  if ! python3 "$HERE/gameplay.py" debug.log mon.sock "$WORK/$name"; then
+    # the sessions' state into the monitor's log (Ctrl+Alt+F12), and where the CPU is
+    python3 - <<'PY' || true
+import socket, time
+s = socket.socket(socket.AF_UNIX); s.connect("mon.sock"); time.sleep(0.3); s.recv(65536)
+for i in range(4):
+    s.sendall(b"info registers\n"); time.sleep(0.4)
+    d = s.recv(65536).decode("latin1")
+    print("   cpu: " + " ".join(x for x in d.split() if x.startswith(("EIP=", "EFL=", "ESP="))) +
+          " | " + " ; ".join(l[:14] for l in d.split("\n") if l.startswith(("CS ", "SS "))))
+import re
+m, c = re.search(r"EIP=([0-9a-f]+)", d), re.search(r"CS =([0-9a-f]+)", d)
+if m and c:                             # the code there (a real mode address)
+    at = int(c.group(1), 16) * 16 + int(m.group(1), 16)
+    s.sendall(("x /64xb 0x%x\n" % max(at - 24, 0)).encode()); time.sleep(0.5)
+    print("\n".join("   code: " + l for l in s.recv(65536).decode("latin1").split("\r\n") if ":" in l))
+for i in range(2):                      # the BIOS tick count, a second apart
+    s.sendall(b"xp /4xb 0x46c\n"); time.sleep(1)
+    print("   ticks: " + " ".join(s.recv(65536).decode("latin1").split()[-6:-2]))
+s.sendall(b"sendkey ctrl-alt-f12\n"); time.sleep(1.5)
+PY
+    grep -a "^vm: " debug.log | grep -v "instance data" | tail -12 | sed 's/^/   monitor: /' || true
+  fi
   kill $QPID 2>/dev/null || true
   wait $QPID 2>/dev/null || true
   grep -a "^vga: \|^v86: a program\|^kbd: \|PANIC" -A5 debug.log | head -12 | sed 's/^/   monitor: /' || true

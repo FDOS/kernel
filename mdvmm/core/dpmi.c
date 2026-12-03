@@ -1157,6 +1157,12 @@ int dpmi_vga_fault(struct frame *f, uint32_t addr)
   return vga_fault(f, addr, 0, sel_big(f->cs));
 }
 
+/* has the running session's client a handler of its own for this IRQ? */
+int dpmi_irq_hooked(int irq)
+{
+  return cl.active && cl.pmint[irq < 8 ? 0x08 + irq : 0x70 + irq - 8].sel != 0;
+}
+
 int dpmi_active(void)
 {
   return cl.active;

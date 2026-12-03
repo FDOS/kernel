@@ -133,7 +133,7 @@ check "build uploaded to C:\\MDOS\\TRY (sftp)" sftp -b batch -P $PORT "${OPTS[@]
 dos TRYBOOT > /dev/null || true
 check "restarted into the trial" wait_boot 2 120
 dosgrep "MDSYS: trial boot" 'TRIAL boot' MDSYS
-check "not confirmed: restarted by itself" wait_boot 3 180
+check "not confirmed: restarted by itself" wait_boot 3 300
 check "the monitor says why" grep -aq "trial boot: not confirmed in time, restarting" debug.log
 dosgrep "MDSYS: the installed system again" 'Installed system' MDSYS
 
@@ -141,7 +141,7 @@ echo "== 4. a trial that is kept"
 dos TRYBOOT > /dev/null || true
 check "restarted into the trial" wait_boot 4 120
 dosgrep "KEEP makes it the installed build" 'installed one now' KEEP
-sleep 75
+sleep 135
 check "confirmed: no restart after the trial time" test "$(boots)" = 4
 dos 'MDSYS REBOOT' > /dev/null || true
 check "restarted on request" wait_boot 5 120

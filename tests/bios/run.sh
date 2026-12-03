@@ -42,9 +42,9 @@ OPTS=(-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$WORK/known" -o
       -o ServerAliveCountMax=2 -i "$WORK/id" -p $PORT)
 dos() { timeout 90 ssh "${OPTS[@]}" dos@127.0.0.1 "$@" 2>&1 | tr -d '\r'; }
 dosgrep() {   # dosgrep "what" "pattern" command
-  local what=$1 pat=$2; shift 2
+  local what=$1 pat=$2 t0=$SECONDS; shift 2
   dos "$@" > out.txt || true
-  if grep -aq "$pat" out.txt; then ok "$what"; else bad "$what"; sed 's/^/       /' out.txt | head -8; snapshot; fi
+  if grep -aq "$pat" out.txt; then ok "$what ($((SECONDS - t0)) s)"; else bad "$what"; sed 's/^/       /' out.txt | head -8; snapshot; fi
 }
 snapshot() {   # what the machine shows and where its CPU is, for a failure
   python3 - "$ROOT/_output/bios-fail" <<'PY' 2>/dev/null || true
@@ -61,7 +61,7 @@ PY
   python3 -c 'import socket,time
 for i in range(3):
     s=socket.socket(socket.AF_UNIX); s.connect("mon.sock"); s.sendall(b"sendkey ctrl-alt-f12\n"); time.sleep(1.2); s.close()' 2>/dev/null || true
-  grep -a "PANIC\|^kbd: \|^bios: INT\|^v86: a program\|vm: session\|^vm:   screen" debug.log | tail -40 | sed 's/^/       monitor: /'
+  grep -a "PANIC\|^kbd: \|^bios: INT\|^v86: a program\|^vm: \|^ipxe\|^nic" debug.log | grep -v "instance data" | tail -60 | sed 's/^/       monitor: /'
 }
 boot() {   # boot name qemu-args...: wait for the SSH server
   local name=$1 i; shift

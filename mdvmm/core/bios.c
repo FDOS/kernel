@@ -1275,10 +1275,18 @@ int bios_bp(struct frame *f, uint16_t ip)
        installed system */
     if ((boot.flags & BOOTF_TRIAL) && !trial_confirmed)
     {
-      static uint32_t trial_ticks;
-      if (++trial_ticks == (boot.flags & BOOTF_TRIAL_FAST ? 1092u : 10920u))
+      /* by the clock: every DOS session has its timer ticks */
+      static uint32_t trial_start;
+      static int trial_over;
+      uint32_t now = mdvmm_ms();         /* 0: the clock is not set up yet */
+      if (now && !trial_start)
+        trial_start = now;
+      if (trial_start && !trial_over && now > trial_start &&
+          now - trial_start >= (boot.flags & BOOTF_TRIAL_FAST ? 120000u : 600000u))
       {
-        kprintf("trial boot: not confirmed in time, restarting\n");
+        trial_over = 1;
+        kprintf("trial boot: not confirmed in time, restarting (%u s after the start)\n",
+                (unsigned)(mdvmm_ms() / 1000));
         machine_reset();
       }
     }

@@ -5,13 +5,14 @@
  * gives key presses and releases, which become scancode set 1 make and
  * break codes for vm_key(): DOS sees the keystrokes as from the PS/2
  * controller (virtual IRQ1, scancode at port 60h). USB keyboards do not
- * repeat keys themselves, so the last key pressed repeats here, on timer
- * ticks (about 500 ms delay, then 9 per second).
+ * repeat keys themselves, so the last key pressed repeats here (500 ms
+ * delay, then 9 per second). By the clock, not by counting timer ticks:
+ * every DOS session has its ticks, and ticks it missed come in a burst.
  */
 #include "core.h"
 
-#define REPEAT_DELAY  9                 /* ticks (18.2 Hz) */
-#define REPEAT_RATE   2
+#define REPEAT_DELAY  500               /* ms */
+#define REPEAT_RATE   110
 
 /* HID usage 00h-64h -> scancode set 1 (E0xxh: extended key, 0: none) */
 static const uint16_t usage_sc[0x65] = {
@@ -34,9 +35,11 @@ static const uint16_t usage_sc[0x65] = {
 /* modifier bits 0-7: LCtrl LShift LAlt LGUI RCtrl RShift RAlt RGUI */
 static const uint16_t mod_sc[8] = { 0x1d, 0x2a, 0x38, 0xe05b, 0xe01d, 0x36, 0xe038, 0xe05c };
 
+unsigned long mdvmm_ms(void);
+
 static uint8_t last[8];
 static uint16_t repeat_sc;
-static uint32_t repeat_ticks;
+static uint32_t repeat_at;              /* next repeat, mdvmm_ms() */
 static int logged;
 
 static void send(uint16_t sc, int release)
@@ -92,7 +95,7 @@ void usbkbd_report(const uint8_t *r)
       if (sc != 0x3a && sc != 0x45 && sc != 0x46)   /* locks do not repeat */
       {
         repeat_sc = sc;
-        repeat_ticks = 0;
+        repeat_at = mdvmm_ms() + REPEAT_DELAY;
       }
     }
   memcpy(last, r, 8);
@@ -103,6 +106,9 @@ void usbkbd_tick(void)
 {
   if (!repeat_sc)
     return;
-  if (++repeat_ticks >= REPEAT_DELAY && (repeat_ticks - REPEAT_DELAY) % REPEAT_RATE == 0)
+  if ((int32_t)(mdvmm_ms() - repeat_at) >= 0)
+  {
     send(repeat_sc, 0);
+    repeat_at = mdvmm_ms() + REPEAT_RATE;
+  }
 }

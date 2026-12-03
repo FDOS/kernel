@@ -152,6 +152,8 @@ int dpmi_irq_v86(struct frame *v, int irq);
 int dpmi_take_pending(struct frame *pm);
 void dpmi_rm_exit(void);
 int dpmi_active(void);
+int dpmi_irq_hooked(int irq);
+unsigned long mdvmm_ms(void);            /* milliseconds since the start (ipxenic.c) */
 int dpmi_owner(void);
 void dpmi_session_switch(int from, int to);
 void dpmi_hwirq(struct frame *f, int irq);
@@ -282,6 +284,7 @@ void machine_reset(void);
 void nic_register(struct nic *n);
 void nic_init(void);
 void nic_api(struct frame *f);
+void nic_debug(void);
 void ipxenic_init(void);
 
 /* dma.c */
