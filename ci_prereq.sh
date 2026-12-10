@@ -79,7 +79,9 @@ cd ${HOME}/.dosemu/drive_c && (
   echo PATH to make and upx binaries is 'c:/bin'
 
   unzip -LL -q ${HERE}/nasm.zip
-  echo PATH to nasm binary is 'c:/devel/nasm'
+  # copy to bin so share's build.bat can find it
+  cp -p devel/nasm/nasm.exe bin/.
+  echo PATH to nasm binary is 'c:/devel/nasm' and 'c:/bin'
 
 #  unzip -LL -q ${HERE}/i16gcc.zip
 #  unzip -LL -q ${HERE}/i16newli.zip
