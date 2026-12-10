@@ -59,6 +59,9 @@ static BYTE *error_hRcsId =
 #define DE_INVLDBUF     -24     /* invalid buffer size, ext fnc */
 #define DE_SEEK         -25     /* error on file seek           */
 #define DE_HNDLDSKFULL  -28     /* handle disk full (?)         */
+#define DE_SHARING      -0x20   /* sharing violation (SHARE)    */
+#define DE_LOCKVIOL     -0x21   /* lock violation (SHARE)       */
+#define DE_FAILINT24    -0x53   /* fail on INT 24h              */
 
 #define DE_INVLDPARM    -0x57   /* invalid parameter */
 
