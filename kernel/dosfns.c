@@ -1274,10 +1274,24 @@ COUNT DosSetFattr(BYTE FAR * name, UWORD attrp)
   {
     UWORD mode, psp;
 
-    /* allow if same process opened in compatibility mode */
-    if (share_is_file_open(PriPathName, &mode, &psp) &&
-        (((mode >> 8) == 0 /* SHARE_COMPAT */) && psp == cu_psp))
-      return dos_setfattr(PriPathName, attrp);
+    /* if opened in compatibility mode by same process then allow,
+       otherwise if opened trigger int 24h (abort/retry), looping to
+       check again if retry otherwise returning error
+     */
+    while (share_is_file_open(PriPathName, &mode, &psp))
+    {
+      int drive = PriPathName[0] - 'A'; /* 0 based drive file is on */
+      if ((mode >> 8) == 0 /* SHARE_COMPAT */ && psp == cu_psp)
+        return dos_setfattr(PriPathName, attrp);
+      CritErrCode = -DE_SHARING;
+      if (CriticalError(EFLG_DIR | EFLG_ABORT | EFLG_RETRY,
+                        drive, 0x0d /* sharing violation */,
+                        get_dpb(drive)->dpb_device) != RETRY)
+      {
+        CritErrCode = -DE_FAILINT24;
+        return DE_ACCESS;
+      }
+    }
 
     /* SHARE closes the file if it is opened in
      * compatibility mode, else generate a critical error.
