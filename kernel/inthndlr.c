@@ -1264,6 +1264,9 @@ dispatch:
 /* /// Added for SHARE.  - Ron Cemer */
       /* Lock/unlock file access */
     case 0x5c:
+      /* AL = 00h lock, 01h unlock, anything else return error */
+      if (lr.AL > 1)
+        goto error_invalid;
       rc = DosLockUnlock
            (lr.BX, ((unsigned long)lr.CX << 16) | lr.DX,
                    ((unsigned long)lr.SI << 16) | lr.DI, lr.AL != 0);

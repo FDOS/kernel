@@ -268,7 +268,8 @@ SHARE_CHECK:
 ;				/* psp segment address of owner process */
 ;			     int openmode,
 ;				/* 0=read-only, 1=write-only, 2=read-write */
-;			     int sharemode) /* SHARE_COMPAT, etc... */
+;			     int sharemode) /* SHARE_COMPAT, etc... in DL,
+;				DH = 80h | file attributes (bits 0-5) if known */
 		global SHARE_OPEN_CHECK
 SHARE_OPEN_CHECK:
 		push	ds
@@ -379,7 +380,7 @@ SHARE_IS_FILE_OPEN:
 .setparams:
 		pop	ds              ; caller's DS again, for the pointers
 
-.setmode
+.setmode:
 		mov	si, [.mode]
 		test	si, si          ; NULL = caller doesn't want the mode
 		jz	.setpsp
