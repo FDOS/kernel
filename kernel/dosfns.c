@@ -44,8 +44,11 @@ BYTE share_installed = 0;
 extern int ASMPASCAL
            share_open_check(const char FAR * filename,  /* pointer to fully qualified filename */
                             unsigned short pspseg,      /* psp segment address of owner process */
-                            int openmode,       /* 0=read-only, 1=write-only, 2=read-write */
-                            int sharemode);     /* SHARE_COMPAT, etc... */
+                            int openmode,       /* 0=read-only, 1=write-only, 2=read-write,
+                                                   4=read-only without access date (DOS 7) */
+                            int sharemode);     /* low byte: SHARE_COMPAT, etc...
+                                                   high byte: 80h | file attributes
+                                                   (bits 0-5) if known, else 0 */
 
         /* DOS calls this to record the fact that it has successfully
            closed a file, or the fact that the open for this file failed. */
@@ -303,9 +306,17 @@ long DosRWSft(int sft_idx, size_t n, void FAR * bp, int mode)
   /* /// Added for SHARE - Ron Cemer */
   if (IsShareInstalled(FALSE) && (s->sft_shroff >= 0))
   {
-    /* sft_shroff is file_table index in share */
+    /* sft_shroff is file_table index in share,
+       don't invoke critical error int 24h, if locked region
+       return lock violation error instead 
+     */
     int rc = share_access_check(cu_psp, s->sft_shroff, s->sft_posit,
-                                 (unsigned long)n, 1);
+                                 (unsigned long)n, 0);
+    if (rc == DE_LOCKVIOL)
+    {
+      CritErrCode = -DE_LOCKVIOL;
+      return DE_ACCESS;
+    }
     if (rc != SUCCESS)
       return rc;
   }
@@ -597,11 +608,35 @@ long DosOpenSft(char FAR * fname, unsigned flags, unsigned attrib)
 /* /// Added for SHARE.  - Ron Cemer */
   if (IsShareInstalled(TRUE))
   {
+    /* DOS 2 through 6 will check some opens if the file is read-only
+       before allowing, so share needs to know if file is read-only.
+       To avoid re-entrancy issues, the look up the file attributes
+       and pass them to share as the high byte or'd with 0x80.  
+       This allows share and the kernel to remain compatible
+       with older versions falling back to old relaxed checks
+       which allow without requiring read-only.
+     */
+    int fattr = dos_getfattr(PriPathName);
+    unsigned sharemode = ((flags >> 4) & 0x07) | 0x8000 |
+                         (fattr >= 0 ? (fattr & 0x3f) << 8 : 0);
     DebugPrintf(("Share installed - open_check(%s)\n", PriPathName));
     if ((sftp->sft_shroff =
          share_open_check(PriPathName, cu_psp,
-                          flags & 0x03, (flags >> 4) & 0x07)) < 0)
+                          flags & 0x07, (int)sharemode)) < 0)
+    {
+      /* if sharing error return failure and set extended error */
+      if (sftp->sft_shroff == DE_SHARING)
+      {
+        CritErrCode = -DE_FAILINT24;
+        return DE_ACCESS;
+      }
+      if (sftp->sft_shroff == DE_ACCESS)
+      {
+        CritErrCode = -DE_SHARING;
+        return DE_ACCESS;
+      }
       return sftp->sft_shroff;
+    }
   }
   else 
   {
@@ -635,8 +670,10 @@ long DosOpen(char FAR * fname, unsigned mode, unsigned attrib)
   long result;
   unsigned hndl;
   
-  /* test if mode is in range                     */
-  if ((mode & ~O_VALIDMASK) != 0)
+  /* test if mode is in range, also support DOS 7 mode 4 for
+     read-only with no updating last access date */
+  if ((mode & ~O_VALIDMASK) != 0 &&
+      ((mode & O_LEGACY) || (mode & 0x0f) != 4))
     return DE_INVLDACC;
 
   /* get a free handle  */
@@ -1237,16 +1274,25 @@ COUNT DosSetFattr(BYTE FAR * name, UWORD attrp)
   {
     UWORD mode, psp;
 
-    /* SHARE refuses to change attrs if file is opened */
+    /* allow if same process opened in compatibility mode */
     if (share_is_file_open(PriPathName, &mode, &psp) &&
-        (((mode >> 8) != 0 /* SHARE_COMPAT */) || psp != cu_psp))
-      return DE_ACCESS;
+        (((mode >> 8) == 0 /* SHARE_COMPAT */) && psp == cu_psp))
+      return dos_setfattr(PriPathName, attrp);
 
     /* SHARE closes the file if it is opened in
      * compatibility mode, else generate a critical error.
-     * Here generate a critical error by opening in "rw compat" mode */
+     * Here generate a critical error by opening in "rw compat" mode.
+     * High byte 0: no attributes passed (not needed for an RW open) */
     if ((result = share_open_check(PriPathName, cu_psp, O_RDWR, 0)) < 0)
+    {
+      /* match MSDOS extended error on sharing error */
+      if (result == DE_SHARING)
+      {
+        CritErrCode = -DE_FAILINT24;
+        return DE_ACCESS;
+      }
       return result;
+    }
     /* else dos_setfattr will close the file */
     share_close_file(result);
   }
