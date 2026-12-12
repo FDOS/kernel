@@ -28,12 +28,6 @@
 /* Cambridge, MA 02139, USA.                                    */
 /****************************************************************/
 
-#ifdef MAIN
-#ifdef VERSION_STRINGS
-static char *portab_hRcsId =
-    "$Id: portab.h 1121 2005-03-15 15:25:08Z perditionc $";
-#endif
-#endif
 
 /****************************************************************/
 /*                                                              */
@@ -58,8 +52,13 @@ static char *portab_hRcsId =
 /*                                                              */
 /****************************************************************/
 
-                                                        /* commandline overflow - removing -DI86 TE */
-#if defined(__TURBOC__)
+/* non-segmented platforms and operating systems */
+#if defined(MC68K) || defined(__WIN32__) || defined(__WIN64__)
+
+/* used for building utils */
+#define __FLAT__
+
+#elif defined(__TURBOC__)
 
 #define I86
 #define CDECL   cdecl
@@ -131,7 +130,7 @@ unsigned short getSS(void);
 #else
 
 /* workaround for building some utils with OpenWatcom (flat model) */
-#define MC68K
+#define __FLAT__
 
 #endif
 
@@ -175,8 +174,8 @@ static inline unsigned short getSS(void)
 }
 extern char DosDataSeg[];
 #else
-/* for warnings only ! */
-#define MC68K
+/* host gcc (not gcc-ia16): building utils, flat model */
+#define __FLAT__
 #endif
 
 #else
@@ -196,7 +195,7 @@ We might even deal with a pre-ANSI compiler. This will certainly not compile.
 #endif
 #endif
 
-#ifdef MC68K
+#ifdef __FLAT__
 #define far                     /* No far type          */
 #define interrupt               /* No interrupt type    */
 #define VOID           void
@@ -362,8 +361,8 @@ typedef signed long LONG;
 #endif
 #endif
 
-#ifdef MC68K
-#define MK_FP(seg,ofs)         ((VOID *)(&(((BYTE *)(size_t)(seg))[(ofs)])))
+#if defined(MC68K) || defined(__FLAT__)
+#define MK_FP(seg,ofs)       ((VOID *)(&(((BYTE *)(size_t)(seg))[(ofs)])))
 #define FP_SEG(fp)             (0)
 #define FP_OFF(fp)             ((size_t)(fp))
 #endif
