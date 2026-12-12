@@ -3,7 +3,7 @@
 #ifdef    WIN31SUPPORT  /* defined to enable kernel hooks for win3.x compatibility */
 
 
-extern UWORD winInstanced; /* internal flag marking if Windows is active */
+extern UWORD ASM winInstanced; /* internal flag marking if Windows is active */
 
 /* contains information about data that must be kept for each active DOS
    instance, ie data that can NOT be shared between multiple VMs.
@@ -17,7 +17,7 @@ struct WinStartupInfo
   ULONG instanceTable;    /* far pointer to array of instance data */
   ULONG optInstanceTable; /* used only if winver set to 0x400 (w95)*/
 };
-extern struct WinStartupInfo winStartupInfo;
+extern struct WinStartupInfo ASM winStartupInfo;
 #if defined __GNUC__
 extern UWORD winseg1, winseg2, winseg3;
 extern UBYTE markEndInstanceData;
@@ -38,7 +38,7 @@ struct WinPatchTable
   UWORD OffCritSectPatches;
   UWORD OffLastMCBSeg;  /* used by Win 3.1 if DOS version 5 or higher */
 };
-extern struct WinPatchTable winPatchTable;
+extern struct WinPatchTable ASM winPatchTable;
 
 
 #endif /* WIN31SUPPORT   */
