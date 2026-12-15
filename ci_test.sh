@@ -17,7 +17,8 @@ if [ ! -f _output/wc_dos/kwc38632.sys ] ; then
   exit 1
 fi
 
-if [ ! -f _output/tc_dos/ktc8632.sys ] && [ -d ${HOME}/.dosemu/drive_c/tc201 ] ; then
+# Turbo C 2.01 is built only when its archive is available
+if [ -d _output/tc_dos ] && [ ! -f _output/tc_dos/ktc${KVER}.sys ] ; then
   echo Turbo C 2.01 built kernel not present
   exit 1
 fi
@@ -41,8 +42,8 @@ then
   echo 'OpenWatcom(DOS) boot test failed'
   exit 2
 fi
-if [ -d ${HOME}/.dosemu/drive_c/tc201 ] ; then
-  if ! ./test.sh ../_output/tc_dos/ktc8632.sys disktcd boottcd 'boot tcd: '
+if [ -d ../_output/tc_dos ] ; then
+  if ! ./test.sh ../_output/tc_dos/ktc${KVER}.sys disktcd boottcd 'boot tcd: '
   then
     echo 'Turbo C 2.01 boot test failed'
     exit 2
