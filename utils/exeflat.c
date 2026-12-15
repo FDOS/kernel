@@ -469,7 +469,7 @@ int main(int argc, char **argv)
   static exe_header header; /* must be initialized to zero */
   int use_upx = 0;
   char *upx_cmd;
-  int i;
+  int i, c;
   size_t len;
   int compress_sys_file;
   char *buffer, *tmpexe, *cmdbuf, *entryexefilename = "", *entrydevfilename = "";
@@ -522,7 +522,11 @@ int main(int argc, char **argv)
           break;
         case '-':
         case '/':
-          switch (toupper(*(unsigned char *)argptr++))
+          /* not toupper(*argptr++): toupper may be a macro that
+             evaluates its argument twice (Microsoft C) */
+          c = toupper(*(unsigned char *)argptr);
+          argptr++;
+          switch (c)
           {
             case 'U':
               use_upx = 1;

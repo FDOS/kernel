@@ -3,6 +3,11 @@
 
 OUTPUT_FORMAT(binary)
 
+/* mark at least 1 symbol per object file to ensure ld scans objects
+   floppy.obj, rdpcclk.obj, wrpcclk.obj, wratclk.obj
+   for alias symbols that would otherwise not be found leaving undefined symbols */
+EXTERN(FL_RESET READPCCLOCK WRITEPCCLOCK WRITEATCLOCK)
+
 DOS_PSP = 0x60;
 MEMOFS = DOS_PSP * 16 - SIZEOF(.msdos_mz_hdr);
 
@@ -72,14 +77,14 @@ SECTIONS
     .data 0 : AT (ALIGN(LOADADDR(.ltext) + SIZEOF(.ltext), 16)) {
 		*(_FIXED_DATA)
 		*(_BSS)
-		*(EXCLUDE_FILE (config.obj iasmsupt.obj *init*.obj iprf.obj main.obj) .bss)
+		*(EXCLUDE_FILE (*config.obj *iasmsupt.obj *init*.obj *iprf.obj *main.obj) .bss)
 		*(_DATA)
-		*(EXCLUDE_FILE (config.obj iasmsupt.obj *init*.obj iprf.obj main.obj) .data)
+		*(EXCLUDE_FILE (*config.obj *iasmsupt.obj *init*.obj *iprf.obj *main.obj) .data)
 		*(_DATAEND)
 		*(CONST)
 		*(CONST2)
-		*(EXCLUDE_FILE (config.obj iasmsupt.obj *init*.obj iprf.obj main.obj) .rodata)
-		*(EXCLUDE_FILE (config.obj iasmsupt.obj *init*.obj iprf.obj main.obj) .rodata.*)
+		*(EXCLUDE_FILE (*config.obj *iasmsupt.obj *init*.obj *iprf.obj *main.obj) .rodata)
+		*(EXCLUDE_FILE (*config.obj *iasmsupt.obj *init*.obj *iprf.obj *main.obj) .rodata.*)
 		*(DYN_DATA)
 		ASSERT(. <= 0xfff8,
 		    "Error: too large for a small-model .exe file.");
@@ -130,7 +135,7 @@ SECTIONS
 		_ReadPCClock = READPCCLOCK;
 		_WritePCClock = WRITEPCCLOCK;
 		_WriteATClock = WRITEATCLOCK;
-		*(EXCLUDE_FILE (config.obj iasmsupt.obj *init*.obj iprf.obj main.obj) .text)
+		*(EXCLUDE_FILE (*config.obj *iasmsupt.obj *init*.obj *iprf.obj *main.obj) .text)
 		*(HMA_TEXT_END)
 		ASSERT(. <= 0x10000,
 		    "Error: too large for a small-model .exe file.");
