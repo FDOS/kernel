@@ -52,8 +52,9 @@
 /*                                                              */
 /****************************************************************/
 
-/* non-segmented platforms and operating systems */
-#if defined(MC68K) || defined(__WIN32__) || defined(__WIN64__)
+/* non-segmented platforms and operating systems
+   (__WIN32__ Borland, _WIN32 Microsoft and the others, also on Win64) */
+#if defined(MC68K) || defined(__WIN32__) || defined(__WIN64__) || defined(_WIN32)
 
 /* used for building utils */
 #define __FLAT__
