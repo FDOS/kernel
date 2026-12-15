@@ -35,8 +35,9 @@ BASE=${IBIBLIO_PATH}/base
 
 DEVEL=${IBIBLIO_PATH}/devel
 
-#    get gnumake for DOS
-[ -f dj_make.zip ] || wget --no-verbose ${DEVEL}/dj_make.zip
+#    get GNU make for DOS: use DJGPP's make (the kernel makefile needs
+#    GNU make 4.0 or newer)
+[ -f mak44b.zip ] || wget --no-verbose https://www.delorie.com/pub/djgpp/current/v2gnu/mak44b.zip
 
 #    get nasm for DOS
 [ -f nasm.zip ] || wget --no-verbose ${DEVEL}/nasm.zip
@@ -72,8 +73,7 @@ cd ${HOME}/.dosemu/drive_c && (
   cp -p /usr/share/dosemu/dosemu2-cmds-0.3/c/fdconfig.sys .
 
   # Development files
-  unzip -LL -q ${HERE}/dj_make.zip
-  cp -p devel/djgpp/bin/make.exe bin/.
+  unzip -LL -q -o ${HERE}/mak44b.zip bin/make.exe
   unzip -LL -q ${HERE}/upx.zip
   cp -p devel/upx/upx.exe bin/.
   echo PATH to make and upx binaries is 'c:/bin'
