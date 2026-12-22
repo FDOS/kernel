@@ -744,28 +744,34 @@ $(DRIVERS_LIB): $(DRIVER_OBJS) | $(OBJ_DRIVERS)
 	$(call make_lib,$@,$(DRIVER_OBJS))
 
 # =====================================================================
-# boot/  -  FAT boot sectors (flat .bin images)
+# sys/boot/  -  FAT boot sectors (flat .bin images) from the sys submodule
 # =====================================================================
+# sys/ is the FDOS/sys repository (git submodule): sys/boot/ has the boot
+# sector sources, sys/sys/ the SYS sources, sys/hdr/ the headers they use.
+SYSDIR  := sys
+SYSBOOT := $(SYSDIR)/boot
+SYSSRC  := $(SYSDIR)/sys
+
 BOOT_BINS := $(addprefix $(OBJ_BOOT)/,\
   fat12com.bin fat16com.bin fat32chs.bin fat32lba.bin oemfat12.bin oemfat16.bin)
 
-nasmboot = $(NASM) -f bin -i boot/ $(NASMBOOTFLAGS) $(NASM_BASEFLAGS)
+nasmboot = $(NASM) -f bin -i $(SYSBOOT)/ $(NASMBOOTFLAGS) $(NASM_BASEFLAGS)
 
 .PHONY: boot
 boot: $(BOOT_BINS)
 
-$(OBJ_BOOT)/fat12com.bin: boot/boot.asm boot/magic.mac | $(OBJ_BOOT)
-	$(nasmboot) -dISFAT12 -o $@ -l$(OBJ_BOOT)/fat12com.lst boot/boot.asm
-$(OBJ_BOOT)/fat16com.bin: boot/boot.asm boot/magic.mac | $(OBJ_BOOT)
-	$(nasmboot) -dISFAT16 -o $@ -l$(OBJ_BOOT)/fat16com.lst boot/boot.asm
-$(OBJ_BOOT)/fat32chs.bin: boot/boot32.asm boot/magic.mac | $(OBJ_BOOT)
-	$(nasmboot) -o $@ -l$(OBJ_BOOT)/fat32chs.lst boot/boot32.asm
-$(OBJ_BOOT)/fat32lba.bin: boot/boot32lb.asm boot/magic.mac | $(OBJ_BOOT)
-	$(nasmboot) -o $@ -l$(OBJ_BOOT)/fat32lba.lst boot/boot32lb.asm
-$(OBJ_BOOT)/oemfat12.bin: boot/oemboot.asm boot/magic.mac | $(OBJ_BOOT)
-	$(nasmboot) -dISFAT12 -o $@ -l$(OBJ_BOOT)/oemfat12.lst boot/oemboot.asm
-$(OBJ_BOOT)/oemfat16.bin: boot/oemboot.asm boot/magic.mac | $(OBJ_BOOT)
-	$(nasmboot) -dISFAT16 -o $@ -l$(OBJ_BOOT)/oemfat16.lst boot/oemboot.asm
+$(OBJ_BOOT)/fat12com.bin: $(SYSBOOT)/boot.asm $(SYSBOOT)/magic.mac | $(OBJ_BOOT)
+	$(nasmboot) -dISFAT12 -o $@ -l$(OBJ_BOOT)/fat12com.lst $(SYSBOOT)/boot.asm
+$(OBJ_BOOT)/fat16com.bin: $(SYSBOOT)/boot.asm $(SYSBOOT)/magic.mac | $(OBJ_BOOT)
+	$(nasmboot) -dISFAT16 -o $@ -l$(OBJ_BOOT)/fat16com.lst $(SYSBOOT)/boot.asm
+$(OBJ_BOOT)/fat32chs.bin: $(SYSBOOT)/boot32.asm $(SYSBOOT)/magic.mac | $(OBJ_BOOT)
+	$(nasmboot) -o $@ -l$(OBJ_BOOT)/fat32chs.lst $(SYSBOOT)/boot32.asm
+$(OBJ_BOOT)/fat32lba.bin: $(SYSBOOT)/boot32lb.asm $(SYSBOOT)/magic.mac | $(OBJ_BOOT)
+	$(nasmboot) -o $@ -l$(OBJ_BOOT)/fat32lba.lst $(SYSBOOT)/boot32lb.asm
+$(OBJ_BOOT)/oemfat12.bin: $(SYSBOOT)/oemboot.asm $(SYSBOOT)/magic.mac | $(OBJ_BOOT)
+	$(nasmboot) -dISFAT12 -o $@ -l$(OBJ_BOOT)/oemfat12.lst $(SYSBOOT)/oemboot.asm
+$(OBJ_BOOT)/oemfat16.bin: $(SYSBOOT)/oemboot.asm $(SYSBOOT)/magic.mac | $(OBJ_BOOT)
+	$(nasmboot) -dISFAT16 -o $@ -l$(OBJ_BOOT)/oemfat16.lst $(SYSBOOT)/oemboot.asm
 
 # =====================================================================
 # kernel/  -  the FreeDOS kernel itself
@@ -924,43 +930,62 @@ $(KERNEL_OUT): $(OBJ_KERNEL)/kernel.sys | $(BIN)  $(BUILDROOT) $(BUILD)
 kernel: utils $(KERNEL_OUT)
 
 # =====================================================================
-# sys/  -  the kernel's minimal SYS.COM
+# sys/  -  the kernel's minimal SYS.COM, from the sys submodule
 # =====================================================================
-# bin2c (a build-host program) turns each boot sector into a C header
-# (boot/fat12com.bin -> fat12com.h, array fat12com) that sys.c includes;
-# sys.com is a tiny-model .COM of sys.c, fdkrncfg.c, kernel/prf.c and
-# talloc.c, built FORSYS with FAT32 (as sys/build.bld MINIMAL=1).
-# OEM=1 adds the OEM-compatible boot sectors (/OEM:MS, PC, W9x, RX).
+# As the sys repository's own build.bld with MINIMAL=1: sys/sys/ is copied
+# to $(OBJ_SYS)/src with config.$(SYS_CONFIG) as config.h (sys.h includes
+# "config.h", which the compilers look for next to sys.h first), and
+# sys.com is a tiny-model .COM of those sources.  bin2c (a build-host
+# program) turns each boot sector into a C header (fat12com.bin ->
+# fat12com.h, array fat12com) that putboot.c includes.
+# SYS_CONFIG=fd (default) is FAT32 and SYS CONFIG; OEM=1 adds the
+# OEM-compatible boot sectors (/OEM:PC, MS, W9x, RX, ...).
+SYS_CONFIG ?= fd
 OBJ_SYS   := $(BUILD)/sys
+SYS_STAGE := $(OBJ_SYS)/src
 SYS_BIN2C := $(OBJ_SYS)/bin2c.exe
 SYS_HDRS  := $(patsubst $(OBJ_BOOT)/%.bin,$(OBJ_SYS)/%.h,$(BOOT_BINS))
-SYS_OBJS  := $(addprefix $(OBJ_SYS)/,sys.obj fdkrncfg.obj prf.obj talloc.obj)
+SYS_NAMES := sys usage initopts cfgfiles putboot copy diskio_d prf getenv \
+	     talloc fdkrncfg
+SYS_OBJS  := $(addprefix $(OBJ_SYS)/,$(addsuffix .obj,$(SYS_NAMES)))
+SYS_STAGED_H := $(addprefix $(SYS_STAGE)/,config.h sys.h diskio.h)
+SYS_DEPS  := $(SYS_STAGED_H) $(SYS_HDRS) $(wildcard $(SYSDIR)/hdr/*.h)
+# keep the staged copies and generated headers (make would delete them
+# as intermediate files)
+.SECONDARY: $(addprefix $(SYS_STAGE)/,$(addsuffix .c,$(SYS_NAMES))) \
+	    $(SYS_STAGED_H) $(SYS_HDRS)
 # (fixpath: older DOS Watcom wcc takes the / in -Ibuild/... for an option)
-SYS_CFLAGS := -I$(call fixpath,$(OBJ_SYS)) -I$(HDR) -DFORSYS -DWITHFAT32
+SYS_CFLAGS := -I$(call fixpath,$(OBJ_SYS)) -I$(call fixpath,$(SYSDIR)/hdr)
 ifeq ($(OEM),1)
   SYS_CFLAGS += -DWITHOEMCOMPATBS
 endif
 ifeq ($(COMPILER),borland)
   # no floating point, no standard stack frame
-  SYS_CFLAGS += -f- -k- -ff-
+  SYS_CFLAGS += -f- -k- -ff- -DFORSYS
+endif
+ifneq ($(filter turbo tc2,$(COMPILER)),)
+  SYS_CFLAGS += -DFORSYS
 endif
 
 $(OBJ_SYS): | $(BUILD)
 	$(MKDIR) $(call fixpath,$@)
+$(SYS_STAGE): | $(OBJ_SYS)
+	$(MKDIR) $(call fixpath,$@)
 
-$(SYS_BIN2C): sys/bin2c.c | $(OBJ_SYS)
-	$(call compile_host,sys/bin2c.c,$@)
+$(SYS_STAGE)/config.h: $(SYSSRC)/config.$(SYS_CONFIG) | $(SYS_STAGE)
+	$(CP) $(call fixpath,$<) $(call fixpath,$@)
+$(SYS_STAGE)/%.h: $(SYSSRC)/%.h | $(SYS_STAGE)
+	$(CP) $(call fixpath,$<) $(call fixpath,$@)
+$(SYS_STAGE)/%.c: $(SYSSRC)/%.c | $(SYS_STAGE)
+	$(CP) $(call fixpath,$<) $(call fixpath,$@)
+
+$(SYS_BIN2C): $(SYSSRC)/bin2c.c | $(OBJ_SYS)
+	$(call compile_host,$(SYSSRC)/bin2c.c,$@)
 
 $(OBJ_SYS)/%.h: $(OBJ_BOOT)/%.bin $(SYS_BIN2C) | $(OBJ_SYS)
 	$(call fixpath,$(SYS_BIN2C)) $(call fixpath,$<) $(call fixpath,$@) $*
 
-$(OBJ_SYS)/sys.obj: sys/sys.c $(SYS_HDRS) hdr/portab.h hdr/device.h | $(OBJ_SYS)
-	$(call compile_c_tiny,$<,$@,$(SYS_CFLAGS))
-$(OBJ_SYS)/fdkrncfg.obj: sys/fdkrncfg.c hdr/kconfig.h | $(OBJ_SYS)
-	$(call compile_c_tiny,$<,$@,$(SYS_CFLAGS))
-$(OBJ_SYS)/talloc.obj: sys/talloc.c | $(OBJ_SYS)
-	$(call compile_c_tiny,$<,$@,$(SYS_CFLAGS))
-$(OBJ_SYS)/prf.obj: kernel/prf.c hdr/portab.h | $(OBJ_SYS)
+$(OBJ_SYS)/%.obj: $(SYS_STAGE)/%.c $(SYS_DEPS) | $(OBJ_SYS)
 	$(call compile_c_tiny,$<,$@,$(SYS_CFLAGS))
 
 $(OBJ_SYS)/sys.com: $(SYS_OBJS)
@@ -1046,13 +1071,21 @@ share: | $(BIN)
 # =====================================================================
 .DEFAULT_GOAL := all
 
+# Turbo C 2.01 cannot compile the sys sources (they overflow its macro
+# table), so its all leaves sys out
+ifeq ($(COMPILER),tc2)
+  ALL_SYS :=
+else
+  ALL_SYS := sys
+endif
+
 .PHONY: all
 # ($(info), not echo: the same output from sh, cmd and COMMAND.COM)
-all: kernel sys setver callver country
+all: kernel $(ALL_SYS) setver callver country
 	$(info --------------------------------------------------------------)
 	$(info Build complete: COMPILER=$(COMPILER) XCPU=$(XCPU) XFAT=$(XFAT))
 	$(info $(SP) kernel  -> $(BIN)/$(KTARGET).sys (+ $(BIN)/kernel.sys))
-	$(info $(SP) sys     -> $(BIN)/sys.com)
+	$(if $(ALL_SYS),$(info $(SP) sys     -> $(BIN)/sys.com))
 	$(info $(SP) setver  -> $(BIN)/setver.sys)
 	$(info $(SP) callver -> $(BIN)/callver.com)
 
@@ -1061,7 +1094,7 @@ CLEAN_FILES := $(wildcard \
   $(BUILD)/*/*.obj $(BUILD)/*/*.exe $(BUILD)/*/*.com $(BUILD)/*/*.bin \
   $(BUILD)/*/*.lib $(BUILD)/*/*.h   $(BUILD)/*/*.rsp $(BUILD)/*/*.lnk \
   $(BUILD)/*/*.err $(BUILD)/*/*.bak $(BUILD)/*/*.sys \
-  $(BUILD)/kernel/*/*.obj TURBOC.CFG)
+  $(BUILD)/kernel/*/*.obj $(SYS_STAGE)/*.c $(SYS_STAGE)/*.h TURBOC.CFG)
 
 .PHONY: clean
 clean:

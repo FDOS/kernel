@@ -87,7 +87,8 @@ if [ -d ${HOME}/.dosemu/drive_c/tc201 ] ; then
 
   dosemu -td -q -K . -E "dosbuild.bat"
   mv -n bin/ktc*.map bin/ktc*.sys _output/tc_dos/.
-  mv -n bin/sys.com bin/setver.sys bin/callver.com bin/country.sys _output/tc_dos/.
+  # (no sys.com: Turbo C 2.01 cannot build the sys submodule)
+  mv -n bin/setver.sys bin/callver.com bin/country.sys _output/tc_dos/.
   # TC share
   (
     cd share

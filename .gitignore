@@ -27,8 +27,6 @@
 *.lib
 
 # generated text files
-sys/*.h
-sys/*.H
 kernel/*.lnk
 kernel/*.LNK
 

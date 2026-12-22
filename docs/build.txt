@@ -105,13 +105,13 @@ Directory Structure
 
 fdkernel			root directory
   +-----bin			holds image of distribution disk
-  +-----boot  			boot.bin (boot sector)
   +-----docs			documentation directory
   +-----drivers			DEVICE.LIB
   +-----hdr			common *.h files
   +-----kernel			The kernel itself
   +-----lib			LIBM.LIB and DEVICE.LIB
-  +-----sys			SYS.COM and supporting programs
+  +-----sys			SYS.COM and the boot sectors (FDOS/sys, a git
+  |				submodule: git submodule update --init)
   +-----utils			Miscellaneous utilities
 
 
