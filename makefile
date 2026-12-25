@@ -247,7 +247,6 @@ endif
 OBJ_UTILS   := $(BUILD)/utils
 OBJ_LIB     := $(BUILD)/lib
 OBJ_DRIVERS := $(BUILD)/drivers
-OBJ_BOOT    := $(BUILD)/boot
 OBJ_KERNEL  := $(BUILD)/kernel
 
 # =====================================================================
@@ -260,11 +259,9 @@ OBJ_KERNEL  := $(BUILD)/kernel
 #   KERNEL_CFLAGS      C flags for normal (HMA_TEXT) kernel objects
 #   KERNEL_INITCFLAGS  C flags for INIT_TEXT kernel objects
 #   compile_c          $(call compile_c,SRC,OBJ,EXTRA)
-#   compile_c_tiny     $(call compile_c_tiny,SRC,OBJ,EXTRA)   (sys.com)
 #   compile_host       $(call compile_host,SRC,EXE)  build-host helper exe
 #   make_lib           $(call make_lib,LIB,OBJS)
 #   init_patch         $(call init_patch,OBJ)   (INIT-segment fixup)
-#   link_com           $(call link_com,OBJS,OUT) tiny-model .COM link
 #   LINK_KERNEL_RECIPE canned recipe that links kernel.exe
 # =====================================================================
 
@@ -315,17 +312,14 @@ ifeq ($(COMPILER),watcom)
   KERNEL_CFLAGS     := $(WC_KERNEL_BASE) -ntHMA_TEXT
   KERNEL_INITCFLAGS := $(WC_KERNEL_BASE) -ntINIT_TEXT -gTGROUP -ndI
 
-  # Tiny-model flags for the small DOS helper programs (sys.com).
+  # flags for the DOS-hosted build helpers (compile_host)
   GEN_CFLAGS := -zq -zp1 -os -s -we -e3 -wx -bt=DOS
-  TINY       := -mt
 
 # -d1 add line# debug info, followed by wdis command to generate lst file
   define compile_c
 $(call run_rsp,wcc,$(basename $2).rsp,$3 -fo=$(call fixpath,$2) $(call fixpath,$1) -d1)
 wdis -l -s $(call fixpath,$(dir $2))$(notdir $(basename $1)).obj
   endef
-  # Use wcc and wlink directly instead of wcl -mt to support response files
-  compile_c_tiny = $(call run_rsp,wcc,$(basename $2).rsp,$(GEN_CFLAGS) -ms $3 -fo=$(call fixpath,$2) $(call fixpath,$1))
   # $(call wlink_exe,SYSTEM,OBJS,OUT): link OUT with a directive file OUT.lnk
   define wlink_exe
 $(file >$(basename $3).lnk,system $1)
@@ -334,7 +328,6 @@ $(file >>$(basename $3).lnk,file $(subst $(SP),$(COMMA),$(strip $(call fixpath,$
 $(file >>$(basename $3).lnk,name $(call fixpath,$3))
 wlink @$(call fixpath,$(basename $3).lnk)
   endef
-  link_com       = $(call wlink_exe,com,$1,$2)
   init_patch     = @echo Watcom: no init patch needed for $1 >$(NULL)
   make_lib       = $(call run_rsp,wlib,$(basename $1).rsp,-q -b -n $(call fixpath,$1) $(addprefix +,$(call fixpath,$2)))
 
@@ -397,14 +390,7 @@ ifeq ($(COMPILER),gcc)
 	           $(ALLCFLAGS)
   KERNEL_CFLAGS     := $(GCC_BASEFLAGS)
   KERNEL_INITCFLAGS := $(GCC_BASEFLAGS)
-  # sys.com
-  GCC_TINY := -march=i8086 -mcmodel=tiny -Os -fno-strict-aliasing \
-	      -fpack-struct -fcall-used-es -Wno-pointer-to-int-cast \
-	      -Wno-pragmas -Wno-array-bounds -Werror
-
   compile_c      = ia16-elf-gcc $3 -c -o $2 $1
-  compile_c_tiny = ia16-elf-gcc $(GCC_TINY) $3 -c -o $2 $1
-  link_com       = ia16-elf-gcc $(GCC_TINY) -o $2 $1
   make_lib       = ia16-elf-ar crs $1 $2
   compile_host   = gcc -O2 -Wall -I$(HDR) -o $2 $1
 
@@ -495,7 +481,6 @@ ifeq ($(COMPILER),borland)
   KERNEL_CFLAGS     := $(BCC_BASEFLAGS) -zCHMA_TEXT
   KERNEL_INITCFLAGS := $(BCC_BASEFLAGS) -zCINIT_TEXT -zDIB -zRID -zTID \
 		       -zBIB -zGI_GROUP -zSI_GROUP
-  BCC_TINY := -mt -a- -k- -f- -ff- -O -Z -d $(BCC_INC)
 
   # $(call bcc,OPTIONS,SOURCE,RSP): the options in a response file, or
   # for Turbo C 2.01 (no response files) in TURBOC.CFG in the current
@@ -506,7 +491,6 @@ ifeq ($(COMPILER),borland)
     bcc = $(call run_rsp,$(BCC),$3,$1 $2)
   endif
   compile_c      = $(call bcc,$3 -c -o$(call fixpath,$2),$(call fixpath,$1),$(basename $2).rsp)
-  compile_c_tiny = $(call bcc,$(BCC_TINY) $3 -c -o$(call fixpath,$2),$(call fixpath,$1),$(basename $2).rsp)
   # $(call tlink,OPTIONS,OBJS,OUT,LIBS): link with a tlink response file
   define tlink
 $(file >$(basename $3).lnk,$(subst $(SP),+$(NL),$(strip $(call fixpath,$2))))
@@ -515,7 +499,6 @@ $(file >>$(basename $3).lnk,$(call fixpath,$(basename $3).map))
 $(file >>$(basename $3).lnk,$(call fixpath,$4))
 tlink $1 @$(call fixpath,$(basename $3).lnk)
   endef
-  link_com       = $(call tlink,/t /c /m,$(BORLAND_LIB)/c0t.obj $1,$2,$(BORLAND_LIB)/cs.lib)
   # tlib response file: one +module per line, & continues
   define make_lib
 $(file >$(basename $1).rsp,$(subst $(SP), &$(NL),$(addprefix +,$(call fixpath,$2))))
@@ -580,11 +563,8 @@ ifeq ($(COMPILER),msc)
 		       -Zl -WX -Gr -f- -Os -Gs -Ob1 -OV4 -Gy -Oe -Zp1
   KERNEL_CFLAGS     := $(MSC_BASEFLAGS) -NTHMA_TEXT
   KERNEL_INITCFLAGS := $(MSC_BASEFLAGS) -NTINIT_TEXT
-  MSC_TINY := -nologo -AT -Os -Zp1
 
   compile_c      = $(call run_rsp,cl,$(basename $2).rsp,$3 -c -Fo$(call fixpath,$2) $(call fixpath,$1))
-  compile_c_tiny = $(call run_rsp,cl,$(basename $2).rsp,$(MSC_TINY) $3 -c -Fo$(call fixpath,$2) $(call fixpath,$1))
-  link_com       = $(call run_rsp,cl,$(basename $2).rsp,$(MSC_TINY) -Fe$(call fixpath,$2) $(call fixpath,$1))
   # $(call mslink,OPTIONS,OBJS,OUT,LIBS): link with a response file.
   # MSLINK picks another linker, e.g. C 7.00's real-mode LINK where the
   # DOS-extended LINK of Visual C++ 1.5x fails (it does in DOSBox-X)
@@ -640,7 +620,7 @@ KTARGET := $(KPREFIX)$(XCPU)$(XFAT)
 # Generic pattern-rule machinery
 # =====================================================================
 # Order-only prerequisite directories (created on demand).
-ALL_DIRS := $(OBJ_UTILS) $(OBJ_LIB) $(OBJ_DRIVERS) $(OBJ_BOOT) $(OBJ_KERNEL) $(BIN)
+ALL_DIRS := $(OBJ_UTILS) $(OBJ_LIB) $(OBJ_DRIVERS) $(OBJ_KERNEL) $(BIN)
 
 $(sort $(ALL_DIRS)):
 	$(MKDIR) $(call fixpath,$@)
@@ -742,30 +722,6 @@ drivers: $(DRIVERS_LIB) |  $(BUILDROOT) $(BUILD)
 $(DRIVERS_LIB): $(DRIVER_OBJS) | $(OBJ_DRIVERS)
 	$(if $(wildcard $@),$(RM) $(call fixpath,$@))
 	$(call make_lib,$@,$(DRIVER_OBJS))
-
-# =====================================================================
-# boot/  -  FAT boot sectors (flat .bin images)
-# =====================================================================
-BOOT_BINS := $(addprefix $(OBJ_BOOT)/,\
-  fat12com.bin fat16com.bin fat32chs.bin fat32lba.bin oemfat12.bin oemfat16.bin)
-
-nasmboot = $(NASM) -f bin -i boot/ $(NASMBOOTFLAGS) $(NASM_BASEFLAGS)
-
-.PHONY: boot
-boot: $(BOOT_BINS)
-
-$(OBJ_BOOT)/fat12com.bin: boot/boot.asm boot/magic.mac | $(OBJ_BOOT)
-	$(nasmboot) -dISFAT12 -o $@ -l$(OBJ_BOOT)/fat12com.lst boot/boot.asm
-$(OBJ_BOOT)/fat16com.bin: boot/boot.asm boot/magic.mac | $(OBJ_BOOT)
-	$(nasmboot) -dISFAT16 -o $@ -l$(OBJ_BOOT)/fat16com.lst boot/boot.asm
-$(OBJ_BOOT)/fat32chs.bin: boot/boot32.asm boot/magic.mac | $(OBJ_BOOT)
-	$(nasmboot) -o $@ -l$(OBJ_BOOT)/fat32chs.lst boot/boot32.asm
-$(OBJ_BOOT)/fat32lba.bin: boot/boot32lb.asm boot/magic.mac | $(OBJ_BOOT)
-	$(nasmboot) -o $@ -l$(OBJ_BOOT)/fat32lba.lst boot/boot32lb.asm
-$(OBJ_BOOT)/oemfat12.bin: boot/oemboot.asm boot/magic.mac | $(OBJ_BOOT)
-	$(nasmboot) -dISFAT12 -o $@ -l$(OBJ_BOOT)/oemfat12.lst boot/oemboot.asm
-$(OBJ_BOOT)/oemfat16.bin: boot/oemboot.asm boot/magic.mac | $(OBJ_BOOT)
-	$(nasmboot) -dISFAT16 -o $@ -l$(OBJ_BOOT)/oemfat16.lst boot/oemboot.asm
 
 # =====================================================================
 # kernel/  -  the FreeDOS kernel itself
@@ -924,57 +880,6 @@ $(KERNEL_OUT): $(OBJ_KERNEL)/kernel.sys | $(BIN)  $(BUILDROOT) $(BUILD)
 kernel: utils $(KERNEL_OUT)
 
 # =====================================================================
-# sys/  -  the kernel's minimal SYS.COM
-# =====================================================================
-# bin2c (a build-host program) turns each boot sector into a C header
-# (boot/fat12com.bin -> fat12com.h, array fat12com) that sys.c includes;
-# sys.com is a tiny-model .COM of sys.c, fdkrncfg.c, kernel/prf.c and
-# talloc.c, built FORSYS with FAT32 (as sys/build.bld MINIMAL=1).
-# OEM=1 adds the OEM-compatible boot sectors (/OEM:MS, PC, W9x, RX).
-OBJ_SYS   := $(BUILD)/sys
-SYS_BIN2C := $(OBJ_SYS)/bin2c.exe
-SYS_HDRS  := $(patsubst $(OBJ_BOOT)/%.bin,$(OBJ_SYS)/%.h,$(BOOT_BINS))
-SYS_OBJS  := $(addprefix $(OBJ_SYS)/,sys.obj fdkrncfg.obj prf.obj talloc.obj)
-# (fixpath: older DOS Watcom wcc takes the / in -Ibuild/... for an option)
-SYS_CFLAGS := -I$(call fixpath,$(OBJ_SYS)) -I$(HDR) -DFORSYS -DWITHFAT32
-ifeq ($(OEM),1)
-  SYS_CFLAGS += -DWITHOEMCOMPATBS
-endif
-ifeq ($(COMPILER),borland)
-  # no floating point, no standard stack frame
-  SYS_CFLAGS += -f- -k- -ff-
-endif
-
-$(OBJ_SYS): | $(BUILD)
-	$(MKDIR) $(call fixpath,$@)
-
-$(SYS_BIN2C): sys/bin2c.c | $(OBJ_SYS)
-	$(call compile_host,sys/bin2c.c,$@)
-
-$(OBJ_SYS)/%.h: $(OBJ_BOOT)/%.bin $(SYS_BIN2C) | $(OBJ_SYS)
-	$(call fixpath,$(SYS_BIN2C)) $(call fixpath,$<) $(call fixpath,$@) $*
-
-$(OBJ_SYS)/sys.obj: sys/sys.c $(SYS_HDRS) hdr/portab.h hdr/device.h | $(OBJ_SYS)
-	$(call compile_c_tiny,$<,$@,$(SYS_CFLAGS))
-$(OBJ_SYS)/fdkrncfg.obj: sys/fdkrncfg.c hdr/kconfig.h | $(OBJ_SYS)
-	$(call compile_c_tiny,$<,$@,$(SYS_CFLAGS))
-$(OBJ_SYS)/talloc.obj: sys/talloc.c | $(OBJ_SYS)
-	$(call compile_c_tiny,$<,$@,$(SYS_CFLAGS))
-$(OBJ_SYS)/prf.obj: kernel/prf.c hdr/portab.h | $(OBJ_SYS)
-	$(call compile_c_tiny,$<,$@,$(SYS_CFLAGS))
-
-$(OBJ_SYS)/sys.com: $(SYS_OBJS)
-	$(call link_com,$(SYS_OBJS),$@)
-
-# bin/sys.com, UPX-compressed when XUPX is set
-$(BIN)/sys.com: $(OBJ_SYS)/sys.com | $(BIN)
-	$(CP) $(call fixpath,$<) $(call fixpath,$@)
-	$(if $(strip $(XUPX)),$(XUPX) -q $(call fixpath,$@))
-
-.PHONY: sys
-sys: $(BIN)/sys.com
-
-# =====================================================================
 # setver/  -  SETVER.SYS and CALLVER.COM (NASM flat binaries)
 # =====================================================================
 OBJ_SETVER := $(BUILD)/setver
@@ -1015,8 +920,7 @@ SUBVARS := COMPILER="$(COMPILER)" XCPU="$(XCPU)" XFAT="$(XFAT)" \
 	   NASM="$(NASM)" OBJFMT="$(OBJFMT)" NASM_DEFINE="$(NASM_DEFINE)" \
 	   TARGETOPT="$(TARGETOPT)" KPREFIX="$(KPREFIX)" \
 	   KERNEL_CFLAGS="$(KERNEL_CFLAGS)" GEN_CFLAGS="$(GEN_CFLAGS)" \
-	   TINY="$(TINY)" \
-	   TOPDIR="$(CURDIR)" BOOTDIR="$(CURDIR)/$(OBJ_BOOT)" \
+	   TOPDIR="$(CURDIR)" \
 	   KERNELDIR="$(CURDIR)/kernel" BINDIR="$(CURDIR)/$(BIN)"
 # (the sub-makefiles do not choose cmd.exe themselves: see SHELL above)
 ifeq ($(PLATFORM),windows)
@@ -1040,6 +944,21 @@ share: | $(BIN)
 	  @echo "==> building share submodule" && \
 	  ( cd share && env COMPILER=$(COMPILER) ./build.sh ),\
 	  @echo "share submodule not initialised - run: git submodule update --init")
+
+# =====================================================================
+# sys/  -  SYS.COM, the sys submodule (sys/makefile)
+# =====================================================================
+# Build a minimal SYS to include with the kernel using options
+# CONFIG=fd, optionally add OEM=1 to enable OEM compatible boot sector
+# sys.com written to $(BIN) (BINDIR in SUBVARS)
+# an unsupported compiler gets a warning instead of breaking build
+.PHONY: sys
+sys: | $(BIN)
+ifneq ($(wildcard sys/makefile),)
+	$(MAKE) -C sys $(SUBVARS) OEM="$(OEM)" CONFIG=fd
+else
+	@echo sys submodule not initialised - run: git submodule update --init
+endif
 
 # =====================================================================
 # main entry and cleanup targets
@@ -1066,6 +985,7 @@ CLEAN_FILES := $(wildcard \
 .PHONY: clean
 clean:
 	$(if $(wildcard country/makefile country/Makefile),-$(MAKE) -C country $(SUBVARS) clean)
+	$(if $(wildcard sys/makefile),-$(MAKE) -C sys $(SUBVARS) OEM="$(OEM)" CONFIG=fd clean)
 	$(if $(strip $(CLEAN_FILES)),$(call rm_files,$(CLEAN_FILES)),$(info clean: no intermediates))
 	$(info clean: kept *.map, *.lst and final binaries in $(BIN)/)
 
@@ -1090,6 +1010,7 @@ endif
 .PHONY: clobber
 clobber:
 	$(if $(wildcard country/makefile country/Makefile),-$(MAKE) -C country $(SUBVARS) clobber)
+	$(if $(wildcard sys/makefile),-$(MAKE) -C sys $(SUBVARS) OEM="$(OEM)" CONFIG=fd clean)
 	$(rm_tree)
 	$(if $(strip $(CLOBBER_FILES)),$(call rm_files,$(CLOBBER_FILES)),$(info clobber: no bin/ binaries))
 	$(info clobber: removed build tree and generated binaries)
@@ -1109,7 +1030,7 @@ help:
 	@echo "  callver    build $(BIN)/callver.com"
 	@echo "  country    build the country submodule"
 	@echo "  share      build the share submodule"
-	@echo "  utils drivers boot lib   build individual components"
+	@echo "  utils drivers lib   build individual components"
 	@echo "  clean      remove intermediates, keep binaries + *.map/*.lst"
 	@echo "  clobber    remove ALL generated files"
 	@echo ""

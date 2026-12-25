@@ -15,6 +15,7 @@ mkdir _output
 mkdir _output/gcc
 git clean -x -d -f -e test -e _output -e _downloads -e _watcom
 make -C country clean
+rm -rf sys/build
 make all COMPILER=gcc
 mv -n bin/kgc*.map bin/kgc*.sys _output/gcc/.
 mv -n bin/sys.com bin/setver.sys bin/callver.com bin/country.sys _output/gcc/.
@@ -35,6 +36,7 @@ export PATH=$BUILD_DIR/bin:$PATH:$WATCOM/binl64
 mkdir _output/wc
 git clean -x -d -f -e test -e _output -e _downloads -e _watcom
 make -C country clean
+rm -rf sys/build
 make all COMPILER=watcom
 mv -n bin/kwc*.map bin/kwc*.sys _output/wc/.
 mv -n bin/sys.com bin/setver.sys bin/callver.com bin/country.sys _output/wc/.
@@ -61,6 +63,7 @@ mv -n bin/sys.com bin/setver.sys bin/callver.com bin/country.sys _output/wc/.
 mkdir _output/wc_dos
 git clean -x -d -f -e test -e _output -e _downloads -e _watcom
 make -C country clean
+rm -rf sys/build
 {
   echo set WATCOM='C:\\devel\\watcomc'
   echo set INCLUDE='%WATCOM%\\h'
@@ -79,6 +82,7 @@ if [ -d ${HOME}/.dosemu/drive_c/tc201 ] ; then
   mkdir _output/tc_dos
   git clean -x -d -f -e test -e _output -e _downloads -e _watcom
   make -C country clean
+  rm -rf sys/build
   {
     echo set TC_BASE='C:\\tc201'
     echo set PATH='C:\\bin;C:\\devel\\nasm;%PATH%'
