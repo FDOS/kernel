@@ -1,0 +1,62 @@
+# build.bld - rbuild sub-build for SETVER.SYS and CALLVER.COM (FreeDOS
+# kernel setver/)
+#
+# Assembles setver.asm into the SETVER.SYS device driver
+# and callver.asm into CALLVER.COM, the DOS version override alternative
+#
+# `all` (the default) builds and installs both.  The kernel's build.bld runs
+# this file with `subbuild setver` (TARGET=setver_install) and `subbuild
+# callver` (TARGET=callver_install), both part of its `all`.  It can also be
+# run on its own from setver/: `rbuild`, or `rbuild TARGET=setver_install` /
+# `TARGET=callver_install` for one of them (TARGET=setver / TARGET=callver
+# only assemble, into build/).
+
+option CPU default 86
+
+# BINDIR (where the programs are installed) is relative to the kernel root
+option BINDIR default bin
+
+project FreeDOS-SETVER
+    platform         DOS16
+    source_dir       .
+    build_dir        build
+    target_assembler nasm
+    default_variant  release
+    default_target   all
+    listfile         on
+
+    # generic.mak NASMFLAGS
+    variant release
+        define       XCPU=$(CPU)
+    end
+end
+
+assemble setver
+    source      setver.asm
+    output      setver.sys
+end
+
+assemble callver
+    source      callver.asm
+    output      callver.com
+end
+
+copy setver_install
+    depends  setver
+    files    $(setver.OUT)
+    to       ../$(BINDIR)
+    flatten
+    mkdir
+end
+
+copy callver_install
+    depends  callver
+    files    $(callver.OUT)
+    to       ../$(BINDIR)
+    flatten
+    mkdir
+end
+
+group all
+    depends setver_install callver_install
+end
