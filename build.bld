@@ -1,0 +1,725 @@
+# =====================================================================
+# build.bld - rbuild build description for the FreeDOS kernel
+#
+# see also build.bld in country, share, sys, and setver
+# =====================================================================
+
+# build targets:
+#   * all (default)
+#   * kernel (only builds kernel.sys and build utils)
+#   * build_utils (only builds utilities used when building kernel)
+#   * programs (sys, setver/callver, share, and country)
+#     These can also be individually built: sys, setver, callver, share, country
+#     Note: sys from here builds minimal one to include with kernel
+#           (sys/build.bld MINIMAL=1)
+
+# compiler options
+#   * CC - set target compiler:
+#     watcom, ia16gcc, borland, turboc, msvc, dmc
+#   * HOSTCC - set host compiler, valid options vary by host OS
+#     watcom, gcc, ia16gcc, borland, turboc, msvc, dmc
+#     default: chosen by rbuild to suit CC and the build host
+#
+#   watcom - Open Watcom 1.9 or 2.0 (all platforms)
+#   gcc (Linux)
+#   ia16gcc - gcc-ia16, gcc that supports DOS real mode (Linux)
+#   borland - Borland C/C++ 3.1, 4.5 (DOS) or 5 (Win32)
+#   turboc - Turbo C++ 1 or 3 (DOS); Turbo C 2.01 (DOS)
+#   msvc - Microsoft C/C++ 6.00 - 8 (DOS) or Visual C/C++ (Windows 32 & 64)
+#   dmc - Digital Mars (DOS and Win32)
+
+# common build configuration options
+# Note: these set rbuild variables, but not DEFINEs or env variables passed on
+#   * CPU - 86, 186, 386, native (matching build host), default (whatever toolchain defaults to) ** see platform
+#   * FAT32 - set =0 to disable, defined or =1 to enable support for FAT32 filesystem
+#   * UPX - set =0 to disable, 1=--best, ...
+#   * WIN - set =0 to disable, defined or =1 to enable support for Windows 3 conditional code
+#   * DEBUG - set =0 to disable, defined or =1 to enable debug output
+#   * COM # - # is com port to send debug output to
+#   * PRINT (or PRINTF) - set =0 to disable, defined or =1 to always include printf (for debugging)
+#   * LOADSEG # - value to set expected load address to, default is 0x60
+#   * SHARE - set =0 to leave SHARE.COM out of `all`
+#
+# Use -D<name>[=value] for any defines to set (applies to C and assembler)
+
+# define values if not overriden on command line (or environment)
+# compiler for building target executables (DOS real mode binaries)
+option CC default watcom  help DOS compiler for the kernel (see rbuild config.ini)
+set CCKIND other
+if toolset $(CC) = turboc2
+    set CCKIND turboc2
+elseif toolset $(CC) = msc
+    set CCKIND msc
+elseif family $(CC) = watcom
+    set CCKIND watcom
+elseif family $(CC) = ia16gcc
+    set CCKIND ia16gcc
+elseif family $(CC) = turboc
+    set CCKIND turboc
+elseif family $(CC) = borland
+    set CCKIND borland
+elseif family $(CC) = msvc
+    set CCKIND msvc
+elseif family $(CC) = dmc
+    set CCKIND dmc
+elseif family $(CC) = gcc
+    set CCKIND gcc
+endif
+# the compiler for the build helper programs (host native): rbuild's
+# (HOSTCC=... chooses one; else rbuild picks one to suit CC and the host)
+set KBORLAND 0
+if $(CCKIND) = borland
+    set KBORLAND 1
+endif
+set KTURBOC 0
+if $(CCKIND) = turboc
+    set KTURBOC 1
+endif
+if $(CCKIND) = turboc2
+    set KTURBOC 1
+endif
+if KTURBOC = 1
+    set KBORLAND 1
+endif
+# stock kernel/turboc.cfg (see the extra_cflags comment on kernel_exe)
+set BC_CFLAGS -f- -ff- -O -Z -d -k- -vi- -wpro -weas -wpre -D__STDC__=0 -DKERNEL -DI86 -DPROTO -DASMSUPT
+# stock mscl8.mak ALLCFLAGS for Microsoft C (see the extra_cflags comment on kernel_exe)
+set MSC_CFLAGS -Zl -Gs -f- -Gy -Oe -Ob1
+# math.lib (Borland, Turbo C and Microsoft C only, see the lib/ targets) is
+# taken from the compiler's small-model C library
+# (MATH_OBJS: the members, extracted from MATH_CLIB and put into math.lib;
+# Turbo C 2.01 names them LDIV LXMUL LURSH LLSH LRSH)
+set MATH 0
+if KBORLAND = 1
+    set MATH 1
+    set MATH_CLIB $(TOOLCHAIN_BASE)/lib/cs.lib
+    if $(CCKIND) = turboc2
+        set MATH_OBJS $(BUILDDIR)/lib/LDIV.obj $(BUILDDIR)/lib/LXMUL.obj $(BUILDDIR)/lib/LURSH.obj $(BUILDDIR)/lib/LLSH.obj $(BUILDDIR)/lib/LRSH.obj
+    else
+        set MATH_OBJS $(BUILDDIR)/lib/H_LDIV.obj $(BUILDDIR)/lib/H_LLSH.obj $(BUILDDIR)/lib/H_LURSH.obj $(BUILDDIR)/lib/F_LXMUL.obj
+    endif
+endif
+if $(CCKIND) = msc
+    set MATH 1
+    set MATH_CLIB $(TOOLCHAIN_BASE)/lib/slibce.lib
+    set MATH_OBJS $(BUILDDIR)/lib/aflmul.obj $(BUILDDIR)/lib/aFlshl.obj $(BUILDDIR)/lib/aFNaulsh.obj $(BUILDDIR)/lib/aFNauldi.obj $(BUILDDIR)/lib/aFulrem.obj $(BUILDDIR)/lib/aFulshr.obj $(BUILDDIR)/lib/aFuldiv.obj $(BUILDDIR)/lib/aFlrem.obj $(BUILDDIR)/lib/aFldiv.obj
+endif
+# default to 8086 for target, note: XCPU defined for assembly sources to avoid conflict with .cpu
+option CPU default 86  help target CPU: 86, 186 or 386
+# default to 0x60 for segment kernel loaded at (fixup address)
+option LOADSEG default 0x60  help segment the kernel is loaded at (fixup address)
+# kernel version shown at boot, e.g. VERSION=2044 (build.bat's /D KERNEL_VERSION /V "2044 "),
+# also names the release packages
+option VERSION default git  help kernel version shown at boot and in the package names (default git)
+
+# A file named config.bld next to this one is imported automatically (if it
+# exists) and may `set` this file's options (CC, HOSTCC, ...).  Compiler
+# install dirs are config.ini's (beside tools.ini; rbuild --compilers).
+
+
+# Overall configuration
+# output directories, for building several configurations side by side:
+# BUILDDIR is relative to this file's directory, BINDIR (where programs
+# are installed) to the kernel root
+option BUILDDIR default build/$(TOOLCHAIN_TAG)  help output directory (default build/<family>/<version> of CC, e.g. build/watcom/1300), relative to this file's directory
+option BINDIR default bin  help where programs are installed, relative to the kernel root
+
+project FreeDOS-Kernel
+    platform         DOS16   # target is DOS real mode, so target_toolchain must support DOS16
+                             # (the host platform is detected at build time)
+    source_dir       .
+    build_dir        $(BUILDDIR)
+    target_toolchain $(CC)
+    target_assembler nasm    # we want NASM always
+    default_variant  release # release, debug, classic, net and tiny/host are defined below
+    default_target   all
+    listfile         on      # on/off, may also be set per variant or target
+    mapfile          off     # kernel_common turns it on for the kernel link
+
+    variant kernel_common
+        cpu          $(CPU)
+        memory_model small   # none (for flat or compiler default) else small,compact,medium,large
+        optimize     size    # one of size or speed
+        ds_ss        same    # either same for ds == ss or differ for ds != ss
+        warnings     strict  # one of none, normal, recommended, strict (treat as errors)
+        mapfile      on
+        char         signed  # one of default (may vary by compiler), signed, unsigned
+        stackcheck   off     # on or off
+        freestanding on      # kernel has no C runtime/default libs
+        struct_pack  1       # byte-packed structures
+
+        # XCPU mirrors CPU for assembly (.inc files use XCPU, not CPU, to
+        # avoid clashing with NASM's CPU directive); harmless for C sources.
+        define XCPU=$(CPU)
+
+        # boot banner version: a C string literal, with the stock trailing blank.
+        # The Borland and Turbo C compilers split options at every blank, quoted
+        # or not (command line, response file, turboc.cfg), so they get the
+        # blank as the octal escape \040.  MSC's CL strips quotes from its
+        # options, so it gets them escaped as \" (and the \040 as well).
+        if $(CCKIND) = msc
+            define KERNEL_VERSION=\"$(VERSION)\040\"
+        elseif $(CCKIND) = borland
+            define KERNEL_VERSION="$(VERSION)\040"
+        elseif $(CCKIND) = turboc
+            define KERNEL_VERSION="$(VERSION)\040"
+        elseif $(CCKIND) = turboc2
+            define KERNEL_VERSION="$(VERSION)\040"
+        elseif family $(CC) = ia16gcc
+            # gcc reads its response file with shell-style quoting: the
+            # single quotes keep the double quotes of the string literal
+            define KERNEL_VERSION='"$(VERSION) "'
+        else
+            define KERNEL_VERSION="$(VERSION) "
+        endif
+
+        # Tell segs.inc this is the Watcom/OMF build so INIT_TEXT is placed in
+        # TGROUP (matching the C INIT objects compiled with -gTGROUP)
+        # The asm sources test WATCOM, the C sources do not use it.
+        if family $(CC) = watcom
+            define WATCOM
+        endif
+
+        # Tell kernel.asm this is the gcc-ia16 build so its %ifdef gcc blocks
+        # (ULONG_HELPERS: ___udivsi3/___umodsi3/___ashlsi3/___lshrsi3, etc.)
+        # are assembled.  The kernel provides these long-arithmetic helpers
+        # itself because -fleading-underscore makes the C code reference the
+        # 3-underscore names, which libgcc never defines.  The stock build
+        # passes this via nasm's -D$(COMPILER) (COMPILER=gcc for gcc-ia16).
+        if family $(CC) = ia16gcc
+            define gcc
+        endif
+
+        # Tell the asm sources this is the Microsoft C build: on 386 kernels
+        # hdr/stacks.inc (Protect386Registers) keeps the high half of ECX,
+        # not EBX, under %ifdef MSCL8.  The stock build passes this via nasm's
+        # -D$(COMPILER) (build.bat: COMPILER=MSCL8; NASM names are case
+        # sensitive).
+        if $(CCKIND) = msc
+            define MSCL8
+        endif
+
+        # Calling convention of the kernel's C code; the asm routines and the
+        # names they export must match it.  
+        # Borland/Turbo C use Pascal (turboc.cfg -p), 
+        # Microsoft C fastcall (mscl8.mak -Gr), 
+        # gcc-ia16 stdcall (gcc.mak -mrtd: the callee pops its arguments),
+        # Watcom keeps its own register convention
+        if KBORLAND = 1
+            calling_conv pascal
+        endif
+        if $(CCKIND) = msc
+            calling_conv fastcall
+        endif
+        if family $(CC) = ia16gcc
+            calling_conv stdcall
+        endif
+
+        # enable UPX compression
+        option UPX default 1  values 0 1  help 1: compress the kernel with UPX
+
+        # feature selection (build options)
+        if FAT32 = 1
+            define WITHFAT32
+        endif
+        if WIN
+            define WIN31SUPPORT
+        endif
+        if DEBUG
+            define DEBUG
+            # no "debug on" here: debug info pushes the HMA segment past 64KB
+        endif
+        if PRINT
+            define NEEDS_PRINTF
+        endif
+        if PRINTF
+            define NEEDS_PRINTF
+        endif
+
+        # The linker on Borland C++ 4.0 and later on Windows NT does not support
+        # linking a DOS executable, so we use Digital Mars OPTLINK as a replacement.
+        if host = nt
+            if family $(CC) = borland
+                if version $(CC) >= 1106
+                    target_linker = optlink
+                endif
+            endif
+        endif
+    end
+
+    # The release, classic and net variants currently differ only in name and
+    # in the option defaults they set; debug builds on release.
+
+    # standard release build, DOS 7.x compatible build
+    variant release
+        # defaults for release if not overridden
+        # enable FAT32 support
+        option FAT32 default 1  values 0 1  help FAT32 support
+        # enable Windows 3 specific code
+        option WIN default 1  values 0 1  help Windows 3 specific code
+
+        include kernel_common
+    end
+
+    # debug build
+    variant debug
+        option DEBUG default 1  values 0 1  help debug build: debug prints
+        # output debug prints to serial port COM2
+        option COM default 2  help serial port for the debug prints
+
+        include release
+    end
+
+    # DOS 5/6 compatible build
+    variant classic
+        # (FAT32 disabled unless explicitly enabled with FAT32=1 to match DOS 6.x)
+        option FAT32 default 0  values 0 1  help FAT32 support
+        # enable Windows 3 specific code
+        option WIN default 1  values 0 1  help Windows 3 specific code
+
+        include kernel_common
+    end
+
+    # network redirector compatibility build
+    variant net
+        option FAT32 default 1  values 0 1  help FAT32 support
+        # no Windows 3 specific code
+        option WIN default 0  values 0 1  help Windows 3 specific code (disabled for now)
+
+        include kernel_common
+    end
+
+    # Tiny model for the small .COM utilities (e.g. sys.com)
+    variant tiny
+        #toolchain    target  # implied if not explicit
+        cpu          8086
+        memory_model tiny
+        optimize     size
+        struct_pack  1
+        stackcheck   off
+    end
+
+    # Host-native helper programs (exeflat/patchobj).
+    variant host
+        toolchain    host     # implies platform matching host/build platform overriding project platform
+        optimize     speed
+        # 16-bit DOS hosts compile the helpers as 16-bit programs: exeflat holds
+        # the whole kernel image in malloc'd memory (> 64 KB), so it needs large model
+        if host = dos
+            memory_model large
+        endif
+    end
+end
+
+
+# build helper programs (must run in host OS)
+host_tool exeflat
+    toolchain  host               # redundant since already in variant host
+    variant      host
+    src_dir      utils            # relative to source_dir; prefixes the sources below
+    source       exeflat.c        # *note*: [] optional if only 1 entry
+    header      [exe.h]           # relative to source_dir, src_dir, then include_dir *
+    include_dir [hdr]             # relative to source_dir *
+    output       exeflat
+    obj_dir      utils            # relative to build_dir
+    out_dir      utils            # relative to build_dir
+end
+
+# Built as objfix, not patchobj: Windows refuses to start a 32-bit program
+# with "patch" in its name unless elevated (installer detection).
+host_tool patchobj
+    variant   host
+    source    utils/patchobj.c
+    include_dir [hdr]
+    output    objfix
+    obj_dir   utils
+    out_dir   utils
+end
+
+# upxentry.bin / upxdevic.bin: raw binaries assembled by NASM (-f bin).
+assemble upxentry
+    #variant is default or selected, e.g. release or debug & associated define values
+    src_dir         utils
+    source          upxentry.asm
+    include_dir   [ utils hdr ]
+    output          upxentry
+    out_dir         utils
+end
+
+assemble upxdevic
+    src_dir         utils
+    source          upxdevic.asm
+    include_dir   [ utils hdr ]
+    output          upxdevic
+    out_dir         utils
+end
+
+group utils
+    depends exeflat patchobj upxentry upxdevic
+end
+
+# drivers/ - device.lib
+library device
+    source    drivers/floppy.asm
+    source    drivers/rdpcclk.asm
+    source    drivers/wrpcclk.asm
+    source    drivers/wratclk.asm
+    include_dir drivers          # so %include "../kernel/*.inc" / "../hdr/*.inc" resolve
+    output    device
+    obj_dir   drivers
+    out_dir   drivers
+end
+
+# lib/ - math.lib: the long divide, multiply and shift helpers called 
+# implicitly by compilers Borland, Turbo C and Microsoft C.  The modules are
+# extracted from the compiler's C library, their code segment class CODE is
+# renamed to LCODE with patchobj so they link into the kernel's low resident
+# code (kernel/segs.inc) rather than the HMA code, and they are put into a
+# library of their own.  Watcom and gcc-ia16 need no such library.  The
+# members are MATH_OBJS (above); objfix is the postbuild's input.
+if MATH = 1
+librarian math_extract
+    libfile   $(MATH_CLIB)
+    objfiles  $(MATH_OBJS)
+    action    extract
+    postbuild $(patchobj.OUT) CODE=LCODE $(OBJ)
+    postbuild_input $(patchobj.OUT)
+end
+librarian math
+    depends   math_extract
+    libfile   $(BUILDDIR)/lib/math.lib
+    objfiles  $(MATH_OBJS)
+    action    create
+end
+endif
+
+# kernel - main binary
+executable kernel_exe
+    # kernel.ld is a GNU-ld linker script used only by the gcc-ia16 (ia16-elf-ld
+    # via the gcc driver) build.  Watcom's wlink lays out segments from the
+    # group/class info baked into the objects and cannot read this script, so it
+    # must NOT be passed for CC=watcom.  Path is repo-relative (rbuild runs from
+    # the project root).  Its EXCLUDE_FILE patterns (*main.obj, ...) match the
+    # INIT objects with or without a directory part, so the script works as is;
+    # if they did not match, the INIT data would land in the resident image and
+    # the kernel would not boot.
+    # math.lib (see lib/ above) is linked only for Borland, Turbo C and
+    # Microsoft C; it names a librarian target's output, so it is a path.
+    if MATH = 1
+        libraries [device $(BUILDDIR)/lib/math.lib]
+    else
+        libraries [device]
+    endif
+    if family $(CC) = ia16gcc
+        link_script kernel/kernel.ld
+    endif
+
+    # Open Watcom register-usage flags from the stock watcom.mak ALLCFLAGS
+    # (the byte packing, -zp1, is `struct_pack 1` in kernel_common).  These are
+    # compiler-specific calling-convention rules, hence raw flags:
+    #   -zff  FS floats: the compiler may use FS as a scratch segment register
+    #   -zgf  GS floats: likewise for GS (FS/GS exist on 386+ only)
+    #   -r    save/restore segment registers across calls (like gcc's
+    #         -fcall-used-es below)
+    if family $(CC) = watcom
+        extra_cflags -zgf -zff -r
+    endif
+
+    # gcc-ia16 (stock mkfiles/gcc.mak ALLCFLAGS; cpu, memory model, -Os,
+    # packing, -ffreestanding and -mrtd come from the variant keywords):
+    #   -fno-common              uninitialised globals go in BSS, not COMMON
+    #   -fcall-used-es           ES is clobbered by calls (asm helpers use it)
+    #   -fleading-underscore     C names get a leading _, as kernel.asm expects
+    #   -fno-strict-aliasing     the kernel type-puns far pointers and structures
+    #   -mfar-function-if-far-return-type  `int __far f()` is a far function
+    #   -Wno-pointer-to-int-cast FP_OFF/FP_SEG cast far pointers to integers
+    #   -Wno-pragmas             #pragma pack is redundant with struct_pack 1
+    #   -Wno-array-bounds        variable-length trailing arrays in DOS structures
+    if family $(CC) = ia16gcc
+        extra_cflags -fno-common -fcall-used-es -fleading-underscore -fno-strict-aliasing -mfar-function-if-far-return-type -Wno-pointer-to-int-cast -Wno-pragmas -Wno-array-bounds
+    endif
+
+    # Borland / Turbo C: the stock kernel/turboc.cfg.  -f- -ff- no floating
+    # point; -O -Z -d jump/register optimisation, merged strings; -k- no
+    # standard stack frame; -vi- no inline expansion (-p, Pascal calls, is
+    # `calling_conv pascal` in kernel_common); -wpro -weas -wpre warnings (turboc.cfg's -g1, which stops at
+    # the first warning, is left out: BC5.2 trips on it); the -D lines select
+    # the kernel configuration in hdr/portab.h (I86 = real-mode segmented types).
+    if KBORLAND = 1
+        extra_cflags $(BC_CFLAGS)
+    endif
+
+    # Microsoft C (stock mscl8.mak ALLCFLAGS): -Zl no default library; -Gs no
+    # stack probes; -f- no floating point (-Gr, fastcall, is `calling_conv
+    # fastcall` in kernel_common); -Gy function-level linking; -Oe register
+    # allocation; -Ob1 inline expansion of `__inline` functions only.
+    # (-Fc code listing, -WX warnings are not needed.)
+    #
+    # The stock flags also pass -OV4, which on MSC 8 (Visual C++ 1.5x) limits
+    # that inline expansion to functions whose size is below a threshold (4
+    # allows larger ones).  It is omitted: it only narrows what -Ob1 may
+    # expand, so leaving it out is safe, and C/C++ 7.00 does not know it
+    # (warning D4002, ignored for -OV and -O4; the object is unchanged).  On
+    # MSC 8 it can be added back with extra_cflags.
+    if $(CCKIND) = msc
+        extra_cflags $(MSC_CFLAGS)
+    endif
+
+    source    kernel.asm
+
+    source_group low
+        source   entry.asm
+        source   io.asm
+        header   stacks.inc
+        source   console.asm
+        header   io.inc
+        source   serial.asm
+        source   printer.asm
+        source   asmsupt.asm
+        source   execrh.asm
+        source   nlssupt.asm
+        source   procsupt.asm
+        source   int2f.asm
+        source   dosidle.asm
+        source   nls_hc.asm
+        source   apisupt.asm
+        source   intr.asm
+        source   irqstack.asm
+    end
+
+    # HMA_TEXT sources: resident kernel body, placed in the HMA_TEXT segment
+    source_group hma
+        code_segment  HMA_TEXT    # ow: -ntHMA_TEXT   bc: -zCHMA_TEXT   msc: /NTHMA_TEXT
+        source   memdisk.asm
+        source   cpu.asm
+        source   dsk.c
+        source   sysclk.c
+        source   blockio.c
+        source   chario.c
+        source   systime.c
+        source   error.c
+        source   break.c
+        source   dosfns.c
+        source   fatdir.c
+        source   fatfs.c
+        source   fattab.c
+        source   fcbfns.c
+        source   inthndlr.c
+        source   ioctl.c
+        source   memmgr.c
+        source   task.c
+        source   newstuff.c
+        source   nls.c
+        source   network.c
+        source   prf.c
+        source   misc.c
+        source   strings.c
+        source   syspack.c
+        source   lfnapi.c
+    end
+
+    # INIT_TEXT sources: compiled with segment overrides (-ntINIT_TEXT -gTGROUP -ndI)
+    source_group INIT
+        code_segment  INIT_TEXT    # ow: -ntINIT_TEXT   bc: -zCINIT_TEXT   msc: /NTINIT_TEXT
+        code_class                 #     -nc<class>         -zA<class>
+        if KBORLAND = 1
+            data_segment  ID
+            data_class    ID
+            data_group    I_GROUP
+        else
+            code_group    TGROUP   #     -g<group>          -zP<group>
+            data_segment  I        #     -nd<segment>       -zR<segment>
+        endif
+
+        # Borland / Turbo C name the INIT data differently (stock bc5.mak
+        # INITCFLAGS: -zCINIT_TEXT -zDIB -zRID -zTID -zBIB -zGI_GROUP
+        # -zSI_GROUP): data and BSS segments ID/IB, group I_GROUP, no code
+        # group.  There is no keyword for the BSS names, so those are raw.
+        if KBORLAND = 1
+            extra_cflags $(BC_CFLAGS) -zDIB -zBIB -zGI_GROUP
+        endif
+
+        source        config.c
+        source        initoem.c
+        source        main.c
+        source        inithma.c
+        source        dyninit.c
+        source        initdisk.c
+        source        initclk.c
+        source        iprf.c
+
+        # iasmsupt.obj: a SECOND build of asmsupt.asm with -D_INIT in INIT segment.
+        # Uses the explicit object feature to compile the same source twice.
+        # `postbuild none`: iasmsupt does NOT get the INITPATCH rename below
+        # (matching the stock kernel/makefile and gcc.mak, which run
+        # INITPATCH only on the C INIT objects, not the asm one).
+        object iasmsupt from asmsupt.asm
+            #segment       INIT_TEXT
+            define        _INIT
+            postbuild     none
+        end
+
+        # Microsoft C has no segment options for INIT data: the stock build
+        # renames the data segments in each object afterwards (INITPATCH).
+        if $(CCKIND) = msc
+            postbuild $(patchobj.OUT) _DATA=IDATA DATA=ID BSS=ID DGROUP=I_GROUP CONST=IC $(OBJ)
+            postbuild_input $(patchobj.OUT)
+        endif
+
+        # gcc-ia16 INITPATCH: give the INIT_TEXT segment its own private copies
+        # of the runtime helpers/libc routines it calls, so they are pulled into
+        # INIT_TEXT (and discarded after init) instead of resolving to the
+        # resident HMA_TEXT copies.  ia16-elf-objcopy rewrites the object in
+        # place; $(OBJ) expands to each just-compiled .obj at build time.
+        if family $(CC) = ia16gcc
+            postbuild ia16-elf-objcopy --redefine-syms=$(BUILD_FILE_DIR)/initsyms.txt $(OBJ)
+            postbuild_input $(BUILD_FILE_DIR)/initsyms.txt
+        endif
+
+        header    init-mod.h
+        header    init-dat.h
+    end
+
+    header    globals.h
+    header    proto.h
+    header    dyndata.h
+    header    segs.inc
+    include   hdr
+    include   kernel
+    output    kernel
+    src_dir   kernel/
+    obj_dir   kernel
+    out_dir   kernel
+end
+
+# exeflat response file
+write_file exeflat_rsp
+    if UPX
+        depends  upxentry upxdevic
+    endif
+    output  $(BUILDDIR)/kernel/exeflat.rsp
+    # note: all text after 1st space until newline output to file
+    line -S0x10
+    line -S0x78
+    line -S0x79
+    if UPX
+        line -E$(upxentry.OUT)
+        line -D$(upxdevic.OUT)
+        # -U tells exeflat to UPX-compress internally; everything after it is
+        # the upx command exeflat invokes (stock: UPXOPT=-U, XUPX=upx --8086
+        # --best).  A raw kernel.sys is not a UPX-recognized format on its own;
+        # only exeflat knows how to apply the upxentry/upxdevic stubs, so
+        # compression must happen here, not as a standalone upx post-step.
+        line -U
+        line upx --8086 --best
+    endif
+end
+
+# fixup (or flatten) kernel.exe to kernel.sys
+command kernel_sys
+    depends  utils kernel_exe exeflat exeflat_rsp
+    input    $(kernel_exe.OUT)
+    output   $(BUILDDIR)/kernel/kernel.sys
+    run      $(exeflat.OUT) $(IN) $(OUT) $(LOADSEG) @$(exeflat_rsp.OUT)
+end
+
+# UPX compression is performed *inside* exeflat (see the -U line in the
+# exeflat_rsp write_file above): a raw FreeDOS kernel.sys is not a format
+# standalone `upx` recognizes, so exeflat applies the upxentry/upxdevic stubs
+# and invokes upx itself.  kernel_sys therefore already emits the compressed
+# image; there is no separate upx post-step (mirrors the stock build, whose
+# kernel.sys rule runs only exeflat).
+
+### publish kernel.sys + map into bin/
+copy kernel_install
+    depends kernel_sys
+    files   $(kernel_sys.OUT)
+    to          $(BINDIR)
+    flatten
+    mkdir
+end
+
+group kernel
+    depends kernel_sys kernel_install
+end
+
+# what the meta build packages ($(kernel_main.country) in fdos.bld); a
+# TARGET=kernel build (the package's KERNL86/KERNL386) makes only the first
+export kernel  $(BINDIR)/kernel.sys
+export country $(BINDIR)/country.sys
+export setver  $(BINDIR)/setver.sys
+export sys     $(BINDIR)/sys.com
+
+
+### kernel tied programs (submodules / additional tools)
+
+# sys.com - sys/build.bld builds the boot sectors (and bin2c) it needs
+# HOSTCC/CC are forwarded so the child inherits the parent's toolchain
+# selection (the CLI HOSTCC=/CC= switch flows all the way down).
+# the minimal SYS.COM: sys/build.bld with MINIMAL=1 (CONFIG=fd).  With
+# FDOS/sys as the sys/ submodule that is FDOS/sys's own build.bld, which
+# also builds the full SYS (CONFIG=std, edr, big, oem)
+subbuild sys
+    dir     sys
+    # (sys.com is always built FORSYS with FAT32: no CPU, FAT32, LOADSEG;
+    # OEM=1, when given, adds the OEM boot sectors: /OEM:MS, PC, W9x, RX)
+    pass    [MINIMAL=1 CC UPX OEM]
+    pass    [BUILDDIR BINDIR]
+end
+
+# setver.sys and callver.com: both from setver/build.bld
+subbuild setver
+    dir     setver
+    pass    [CPU BINDIR]
+    pass    TARGET=setver_install
+end
+
+subbuild callver
+    dir     setver
+    pass    [CPU BINDIR]
+    pass    TARGET=callver_install
+end
+
+subbuild country
+    dir     country
+    pass    [BUILDDIR BINDIR]
+end
+
+# share: share's own build.bld, from SHARE_SRC when given, else from the
+# kernel's share submodule (it needs a share with build.bld).  BINDIR is
+# passed, so share.com is also installed into the kernel's BINDIR.
+# share builds with Open Watcom, Borland / Turbo C and gcc-ia16 (its
+# src/Makefile's compilers); with any other (Microsoft C) `all` leaves it
+# out, as the makefile's `all` does.
+set SHARE_DEFAULT 0
+if $(CCKIND) = watcom
+    set SHARE_DEFAULT 1
+elseif $(CCKIND) = ia16gcc
+    set SHARE_DEFAULT 1
+elseif $(CCKIND) = borland
+    set SHARE_DEFAULT 1
+elseif $(CCKIND) = turboc
+    set SHARE_DEFAULT 1
+elseif $(CCKIND) = turboc2
+    set SHARE_DEFAULT 1
+endif
+option SHARE default $(SHARE_DEFAULT)  values 0 1  help 0: leave SHARE.COM out of all (default 1 for the compilers share builds with)
+subbuild share
+    if isdefined SHARE_SRC
+        source_root $(SHARE_SRC)
+    endif
+    dir     share
+    pass    [CC UPX]
+    pass    [BUILDDIR BINDIR]
+end
+
+# =====================================================================
+# Aggregate default target (makefile: `all: kernel sys setver callver
+# country`, plus share)
+# =====================================================================
+group all
+    depends kernel sys setver callver country
+    if SHARE = 1
+        depends share
+    endif
+end
