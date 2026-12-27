@@ -104,6 +104,7 @@ if $(CCKIND) = msc
     set MATH_CLIB $(TOOLCHAIN_BASE)/lib/slibce.lib
     set MATH_OBJS $(BUILDDIR)/lib/aflmul.obj $(BUILDDIR)/lib/aFlshl.obj $(BUILDDIR)/lib/aFNaulsh.obj $(BUILDDIR)/lib/aFNauldi.obj $(BUILDDIR)/lib/aFulrem.obj $(BUILDDIR)/lib/aFulshr.obj $(BUILDDIR)/lib/aFuldiv.obj $(BUILDDIR)/lib/aFlrem.obj $(BUILDDIR)/lib/aFldiv.obj
 endif
+option ASM_SYNTAX default intel  values att intel  help gcc-ia16: Intel or AT&T syntax in generated code and listings
 # default to 8086 for target, note: XCPU defined for assembly sources to avoid conflict with .cpu
 option CPU default 86  help target CPU: 86, 186 or 386
 # default to 0x60 for segment kernel loaded at (fixup address)
@@ -437,6 +438,7 @@ executable kernel_exe
     #   -Wno-array-bounds        variable-length trailing arrays in DOS structures
     if family $(CC) = ia16gcc
         extra_cflags -fno-common -fcall-used-es -fleading-underscore -fno-strict-aliasing -mfar-function-if-far-return-type -Wno-pointer-to-int-cast -Wno-pragmas -Wno-array-bounds
+        asm_syntax   $(ASM_SYNTAX)
     endif
 
     # Borland / Turbo C: the stock kernel/turboc.cfg.  -f- -ff- no floating
