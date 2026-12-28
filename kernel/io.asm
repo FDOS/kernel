@@ -35,7 +35,6 @@
                 extern   LptTable
                 extern   ComTable
                 extern   uPrtNo
-                extern   CommonNdRdExit
 ;!!                extern   _NumFloppies
                 extern   blk_stk_top
                 extern   clk_stk_top
