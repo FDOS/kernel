@@ -215,12 +215,7 @@ IntDosCal:
     cld
 
 %if XCPU >= 386
-  %ifdef WATCOM
-    mov si,fs
-    mov di,gs 
-  %else 
-    Protect386Registers    
-  %endif
+    Protect386Registers
 %endif          
 
     SwitchToInt2fStack
@@ -229,12 +224,7 @@ IntDosCal:
     DoneInt2fStack
 
 %if XCPU >= 386
-  %ifdef WATCOM
-    mov fs,si
-    mov gs,di
-  %else
-    Restore386Registers    
-  %endif
+    Restore386Registers
 %endif      
     
     pop es
