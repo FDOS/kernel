@@ -2205,6 +2205,7 @@ VOID ASMCFUNC int2F_12_handler(struct int2f12regs FAR *pr)
         DebugPrintf(("End CritSect\n"));
         break;
       } /* 0x82 */
+#if 0 /* used by DOS applications to handle close messages from Windows, we should ignore */
       case 0x8F:          /* Win4 Close Awareness */
       {
         if (r.DH != 0x01) /* query close */
@@ -2212,6 +2213,7 @@ VOID ASMCFUNC int2F_12_handler(struct int2f12regs FAR *pr)
         /* else r.AX = 0x168F;  don't close -- continue execution */
         break;
       } /* 0x8F */
+#endif
       default:
         DebugPrintf(("Win call (int 2Fh/16h): %04x %04x %04x %04x\n", r.AX, r.BX, r.CX, r.DX));
         break;
