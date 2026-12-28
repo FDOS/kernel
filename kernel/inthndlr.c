@@ -1900,7 +1900,7 @@ STATIC VOID StartTrace(VOID)
 struct int2f12regs {
 #ifdef I386
 #ifdef __WATCOMC__
-  /* UWORD gs, fs;  ** GS/FS are protected through SI/DI */
+  UWORD gs, fs;
 #else
   UWORD high_edx,
 #ifdef _MSC_VER
