@@ -50,8 +50,6 @@ ComTable        db      0Ah
 
 segment	_IO_TEXT
 
-                extern   CommonNdRdExit
-
 ComRead:
                 jcxz    ComRd3
                 call    GetComStat
@@ -112,7 +110,9 @@ ComNdRead:
                 call    GetComStat
                 mov     [bx],al
 ComNdRd1:
-                jmp     CommonNdRdExit	; return that char
+                lds     bx,[cs:_ReqPktPtr]
+                mov     [bx+0Dh],al     ; return the cached serial character
+                jmp     _IOExit         ; and "ready"
 ComNdRtn:
                 jmp     _IODone	; return "busy"
 
