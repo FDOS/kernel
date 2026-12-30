@@ -94,10 +94,11 @@ void read_fsinfo(struct dpb FAR * dpbp)
   struct fsinfo FAR *fip;
   CLUSTER cluster;
 
-  if (dpbp->dpb_xfsinfosec == 0xffff)
+  if (!dpbp || dpbp->dpb_xfsinfosec == 0xffff)
     return;
 
   bp = getblock(dpbp->dpb_xfsinfosec, dpbp->dpb_unit);
+  if (bp == NULL) return;
   bp->b_flag &= ~(BFR_DATA | BFR_DIR | BFR_FAT | BFR_DIRTY);
   bp->b_flag |= BFR_VALID;
 
@@ -118,10 +119,11 @@ void write_fsinfo(struct dpb FAR * dpbp)
   struct buffer FAR *bp;
   struct fsinfo FAR *fip;
 
-  if (dpbp->dpb_xfsinfosec == 0xffff)
+  if (!dpbp || dpbp->dpb_xfsinfosec == 0xffff)
     return;
 
   bp = getblock(dpbp->dpb_xfsinfosec, dpbp->dpb_unit);
+  if (bp == NULL) return;
   bp->b_flag &= ~(BFR_DATA | BFR_DIR | BFR_FAT);
   bp->b_flag |= BFR_VALID;
 
