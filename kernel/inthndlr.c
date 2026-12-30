@@ -360,6 +360,7 @@ int int21_fat32(lregs *r)
           {
             bpb FAR *bpbp;
             struct buffer FAR *bp = getblock(1, dpb->dpb_unit);
+            if (bp == NULL) return DE_INVLDPARM;
             bp->b_flag &= ~(BFR_DATA | BFR_DIR | BFR_FAT);
             bp->b_flag |= BFR_VALID | BFR_DIRTY;
             bpbp = (bpb FAR *) & bp->b_buffer[BT_BPB];
