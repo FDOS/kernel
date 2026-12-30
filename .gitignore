@@ -60,13 +60,7 @@ _watcom/**
 kernel/exeflat.rsp
 
 # build artifacts
-build/**
-
-# manual testing and review notes
-review/
-
-# build artifacts
-build/**
+build/
 
 # manual testing and review notes
 review/
