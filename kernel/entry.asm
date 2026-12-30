@@ -690,12 +690,10 @@ CritErr05:
                 ;  on the stack, the Size386Registers is added to
                 ;  skip the fs and gs (OpenWatcom 386 build) or high
                 ;  words that are a part of the stack frame, if any.
-                sti                             ; Enable interrupts
                 ;
-                ; clear flags
-                ;
-                mov     byte [_ErrorMode],0
                 inc     byte [_InDOS]
+                mov     byte [_ErrorMode],0
+                sti                             ; Enable interrupts
                 ;
                 ; Check for ignore and force fail if not ok
                 cmp     al,CONTINUE
