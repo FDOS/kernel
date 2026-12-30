@@ -359,7 +359,7 @@ int int21_fat32(lregs *r)
           if (value != 0xFFFFFFFFUL)
           {
             bpb FAR *bpbp;
-            struct buffer FAR *bp = getblock(1, dpb->dpb_unit);
+            struct buffer FAR *bp = getblock(0, dpb->dpb_unit);
             if (bp == NULL) return DE_INVLDPARM;
             bp->b_flag &= ~(BFR_DATA | BFR_DIR | BFR_FAT);
             bp->b_flag |= BFR_VALID | BFR_DIRTY;
