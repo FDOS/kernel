@@ -49,6 +49,30 @@ CLUSTER first_fat(f_node_ptr);
 COUNT map_cluster(f_node_ptr, COUNT);
 STATIC int shrink_file(f_node_ptr fnp);
 
+
+/* copy a created volume label into the boot sector */
+STATIC void label_to_bpb(int drive, const char *label)
+{
+  struct Gioc_media media;
+  lregs r;
+
+  /* get current (extended) BPB */
+  r.AX = 0x440d;
+  r.BX = drive + 1;             /* 1 = A: */
+  r.DS = FP_SEG(&media);
+  r.DX = FP_OFF(&media);
+  r.CX = 0x0866;                /* get media ID */
+  if (DosDevIOctl(&r) != SUCCESS)
+    return;
+  /* update it with new volume label */
+  memcpy(media.ioc_volume, label, FNAME_SIZE + FEXT_SIZE);
+  /* write to boot sector the updated BPB, ignore errors */ 
+  r.AX = 0x440d;
+  r.BX = drive + 1;
+  r.CX = 0x0846;                /* set media ID */
+  DosDevIOctl(&r);
+}
+
 /* FAT time notation in the form of hhhh hmmm mmmd dddd (d = double second) */
 STATIC dtime time_encode(struct dostime *t)
 {
@@ -122,10 +146,6 @@ STATIC void init_direntry(struct dirent *dentry, unsigned attrib,
 int dos_open(char *path, unsigned flags, unsigned attrib, int fd)
 {
   REG f_node_ptr fnp = sft_to_fnode(fd);
-  /* FDPP has special handling for volume name here, 
-     (they can coexist with files/directories) 
-     writelabelBPB(drive,label);
-   */
   int status = find_fname(path, D_ALL | attrib, fnp);
 
   /* Check that we don't have a duplicate name, so if we  */
@@ -195,6 +215,9 @@ int dos_open(char *path, unsigned flags, unsigned attrib, int fd)
     init_direntry(&fnp->f_dir, attrib, FREE, fnp->f_dmp->dm_name_pat);
     if (!dir_write(fnp))
       return DE_ACCESS;
+    /* try to update label in BPB to match root directory label */
+    if (attrib & D_VOLID)
+      label_to_bpb(fnp->f_dpb->dpb_unit, fnp->f_dir.dir_name);
   }
 
   merge_file_changes(fnp, status == S_OPENED); /* /// Added - Ron Cemer */
