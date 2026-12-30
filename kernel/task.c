@@ -468,9 +468,9 @@ COUNT DosComLoader(BYTE FAR * namep, exec_blk * exp, COUNT mode, COUNT fd)
     UWORD com_size;
     {
       ULONG com_size_long = SftGetFsize(fd);
-      /* maximally 64k - 256 bytes stack -
-         256 bytes psp */
-      com_size = ((UWORD)min(com_size_long, 0xfe00u) >> 4) + 0x10;
+      /* the PSP and as much of the file as is read below (at most
+         0xff00 bytes), in paragraphs rounded up: at most 0x1000 */
+      com_size = (UWORD)((min(com_size_long, 0xff00u) + sizeof(psp) + 15) >> 4);
     }
 
     if ((mode & 0x7f) != OVERLAY)
@@ -536,7 +536,10 @@ COUNT DosComLoader(BYTE FAR * namep, exec_blk * exp, COUNT mode, COUNT fd)
     SftSeek(fd, 0, 0);
     /* read everything, but at most 64K - sizeof(PSP)             */
     /* lpproj: some device drivers (not exe) are larger than 0xff00bytes... */
-    DosRWSft(fd, (mode == OVERLAY) ? 0xfffeU : 0xff00U, sp, XFR_READ);
+    /* never read past the end of the allocated block */
+    DosRWSft(fd, (mode == OVERLAY) ? 0xfffeU :
+             (asize < 0x1000 ? (asize << 4) - sizeof(psp) : 0xff00U),
+             sp, XFR_READ);
     DosCloseSft(fd, FALSE);
   }
 
