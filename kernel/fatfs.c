@@ -42,6 +42,7 @@ STATIC int find_fname(const char *path, int attr, f_node_ptr fnp);
 STATIC int merge_file_changes(f_node_ptr fnp, int collect);
 STATIC BOOL find_free(f_node_ptr);
 STATIC int alloc_find_free(f_node_ptr fnp, char *path);
+STATIC int alloc_free(f_node_ptr fnp);
 STATIC VOID wipe_out(f_node_ptr);
 STATIC CLUSTER extend(f_node_ptr);
 STATIC COUNT extend_dir(f_node_ptr);
@@ -143,10 +144,61 @@ STATIC void init_direntry(struct dirent *dentry, unsigned attrib,
 /* see DosOpenSft(), dosfns.c for an explanation of the flags bits      */
 /* directory opens are allowed here; these are not allowed by DosOpenSft*/
 
+/* Open the root directory for a volume label named in path, 
+   the directory path must exist (or not be specified), but
+   we assume the label is only ever in the root directory. */
+STATIC f_node_ptr label_dir(const char *path, f_node_ptr fnp)
+{
+  if ((fnp = split_path(path, fnp)) != NULL)
+  {
+    dir_init_fnode(fnp, 0);
+    fnp->f_dmp->dm_entry = 0;
+  }
+  return fnp;
+}
+
+/* Look for a volume label in the root directory returning 
+   SUCCESS if found or DE_FILENOTFND if not, and fnp left
+   open on the root.  Ignores LFN and deleted entries. */
+STATIC int find_label(const char *path, f_node_ptr fnp, BOOL anyname)
+{
+  if ((fnp = label_dir(path, fnp)) == NULL)
+    return DE_PATHNOTFND;
+
+  while (dir_read(fnp) == 1)
+  {
+    UBYTE attr = fnp->f_dir.dir_attrib;
+
+    if (fnp->f_dir.dir_name[0] != DELETED
+        && (attr & D_LFN) != D_LFN
+        && (attr & (D_VOLID | D_DIR)) == D_VOLID
+        && (anyname || fcbmatch(fnp->f_dir.dir_name, fnp->f_dmp->dm_name_pat)))
+      return SUCCESS;
+    fnp->f_dmp->dm_entry++;
+  }
+  return DE_FILENOTFND;
+}
+
 int dos_open(char *path, unsigned flags, unsigned attrib, int fd)
 {
   REG f_node_ptr fnp = sft_to_fnode(fd);
-  int status = find_fname(path, D_ALL | attrib, fnp);
+  int status;
+
+  if ((attrib & D_VOLID) && (flags & O_CREAT))
+  {
+    /* create a volume label
+       - only one per volume, of any name, else access denied
+       - it may have the name of a file or directory without effecting them
+       - it is always in the root directory, any path as long as
+         valid is ignored
+     */
+    attrib = D_VOLID | D_ARCHIVE;
+    status = find_label(path, fnp, TRUE);
+    if (status == SUCCESS)
+      return DE_ACCESS;
+  }
+  else
+    status = find_fname(path, D_ALL | attrib, fnp);
 
   /* Check that we don't have a duplicate name, so if we  */
   /* find one, truncate it (O_CREAT).                     */
@@ -189,7 +241,9 @@ int dos_open(char *path, unsigned flags, unsigned attrib, int fd)
   }
   else if (status == DE_FILENOTFND && (flags & O_CREAT))
   {
-    int ret = alloc_find_free(fnp, path);
+    /* a new label goes in the root directory */
+    int ret = (attrib & D_VOLID) ? alloc_free(label_dir(path, fnp))
+                                 : alloc_find_free(fnp, path);
     if (ret != SUCCESS)
       return ret;
     status = S_CREATED;
@@ -449,9 +503,14 @@ COUNT dos_delete(BYTE * path, int attrib)
 {
   REG f_node_ptr fnp = &fnode[0];
 
-  /* Check that we don't have a duplicate name, so if we  */
-  /* find one, it's an error.                             */
-  int ret = find_fname(path, attrib, fnp);
+  int ret;
+
+  if ((attrib & ~(D_RDONLY | D_ARCHIVE | D_DEVICE)) == D_VOLID)
+    /* delete a volume label (FCB delete with attribute 08h)
+       only the delete the label, not a same named file/directory */
+    ret = find_label(path, fnp, FALSE);
+  else
+    ret = find_fname(path, attrib, fnp);
   if (ret == SUCCESS)
   {
     /* Do not delete directories or r/o files       */
@@ -662,8 +721,15 @@ STATIC BOOL find_free(f_node_ptr fnp)
 /* available, tries to extend the directory.                      */
 STATIC int alloc_find_free(f_node_ptr fnp, char *path)
 {
-  fnp = split_path(path, fnp);
+  return alloc_free(split_path(path, fnp));
+}
 
+/* alloc_free: same as alloc_find_free except using               */
+/* a directory already open in fnp instead of from  path          */
+/* Searched from its first entry, finds a spare directory         */
+/* entry and if not available, tries to extend the directory.     */
+STATIC int alloc_free(f_node_ptr fnp)
+{
   /* Get a free f_node pointer so that we can use */
   /* it in building the new file.                 */
   /* Note that if we're in the root and we don't  */

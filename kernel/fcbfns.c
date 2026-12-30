@@ -500,9 +500,14 @@ UBYTE FcbDelete(xfcb FAR * lpXfcb)
     }
     else do
     {
-      SecPathName[0] = 'A' + FcbDrive - 1; 
-      SecPathName[1] = ':';
-      strcpy(&SecPathName[2], Dmatch.dm_name);
+      char *p = SecPathName;
+      *p++ = 'A' + FcbDrive - 1;
+      *p++ = ':';
+      /* the label was found in the root directory (dos_findfirst),
+         so delete it there, not in the current directory */
+      if ((attr & ~(D_RDONLY | D_ARCHIVE | D_DEVICE)) == D_VOLID)
+        *p++ = '\\';
+      strcpy(p, Dmatch.dm_name);
       if (DosDelete(SecPathName, attr) != SUCCESS)
       {
         result = FCB_ERROR;
