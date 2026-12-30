@@ -319,9 +319,20 @@ int int21_fat32(lregs *r)
         }
         case 0x01:
         {
-          ddt *pddt = getddt(r->DL);
-          fmemcpy(&pddt->ddt_bpb, xdffp->xdff_f.rebuilddpb.bpbp,
-                  sizeof(bpb));
+          /* rebuild the DPB from the caller's BPB, for any block device */
+          bpb FAR *bpbp = xdffp->xdff_f.rebuilddpb.bpbp;
+          /* validate BPB is likely valid, we could do full check, but
+             we assume the caller knows what they want, except for the
+             sector size field which could lead to buffer overflow issues */
+          if (bpbp->bpb_nbyte < 128 || bpbp->bpb_nbyte > (UWORD)maxsecsize)
+            return DE_INVLDPARM;
+          /* flush any dirty sectors while the old layout is still in the
+             DPB (used to find FAT entries), then invalidate the cache */
+          flush_buffers(dpb->dpb_unit);
+          setinvld(dpb->dpb_unit);
+          /* finally convert the BPB to DPB */
+          bpb_to_dpb(bpbp, dpb, TRUE);
+          break;
         }
         case 0x02:
         {
