@@ -20,7 +20,9 @@ IF EXIST ..\SOURCE\ke%1\docs\CNAME DEL /Q ..\SOURCE\ke%1\docs\CNAME > NUL
 ::pause
 
 ECHO %CD%
-CALL MAKEPKGS.BAT %1 RELEASE
+ECHO manually build packages
+::CALL MAKEPKGS.BAT %1 RELEASE
+::rbuild -f package.bld VERSION=%1
 GOTO DONE
 
 :USAGE
