@@ -374,6 +374,9 @@ UWORD dskxfer(COUNT dsk, ULONG blkno, VOID FAR * buf, UWORD numblocks,
               COUNT mode)
 {
   register struct dpb FAR *dpbp = get_dpb(dsk);
+  BOOL bounce;
+  UWORD count;
+
   if (dpbp == NULL)
   {
     return 0x0201;              /* illegal command */
@@ -391,6 +394,16 @@ UWORD dskxfer(COUNT dsk, ULONG blkno, VOID FAR * buf, UWORD numblocks,
   }
 #endif
 
+  /* Some drivers normalise the transfer address, so transfers to the HMA
+     are disastrous.  If BUFFERS is in the HMA a buffer at A000h or above
+     goes through deblock_buf to avoid issues, but only one sector at a time
+   */
+  bounce = FP_SEG(buf) >= 0xa000 && bufloc != LOC_CONV && numblocks != 0;
+
+  /* loop reading multiple sectors 1 at a time if needed */
+  for (count = bounce ? 1 : numblocks; numblocks > 0; numblocks -= count)
+  {
+  /* repeat I/O operation until successful or error/aborted */
   for (;;)
   {
     IoReqHdr.r_length = sizeof(request);
@@ -419,35 +432,32 @@ UWORD dskxfer(COUNT dsk, ULONG blkno, VOID FAR * buf, UWORD numblocks,
 
     IoReqHdr.r_status = 0;
     IoReqHdr.r_meddesc = dpbp->dpb_mdb;
-    IoReqHdr.r_count = numblocks;
+    IoReqHdr.r_count = count;
     if ((dpbp->dpb_device->dh_attr & ATTR_HUGE) || blkno >= MAXSHORT)
     {
       IoReqHdr.r_start = HUGECOUNT;
       IoReqHdr.r_huge = blkno;
     }
     else
-      IoReqHdr.r_start = (UWORD)blkno;
-    /*
-     * Some drivers normalise transfer address so HMA transfers are disastrous!
-     * Then transfer block through xferbuf (DiskTransferBuffer doesn't work!)
-     * (But this won't work for multi-block HMA transfers... are there any?)
-     */
-    if (FP_SEG(buf) >= 0xa000 && numblocks == 1 && bufloc != LOC_CONV)
     {
-      IoReqHdr.r_trans = deblock_buf;
-      if (mode == DSKWRITE)
+      IoReqHdr.r_start = (UWORD)blkno;
+    }
+
+    /* perform transfer */
+    {
+      BOOL writing = ((mode == DSKWRITE) || (mode == DSKWRITEINT26));
+      IoReqHdr.r_trans = bounce ? deblock_buf : (BYTE FAR *) buf;
+      if (bounce && writing) /* copy data to write into our low buffer from user buffer */
         fmemcpy(deblock_buf, buf, dpbp->dpb_secsize);
       execrh((request FAR *) & IoReqHdr, dpbp->dpb_device);
-      if (mode == DSKREAD)
+      if (bounce && !writing) /* copy data read into our low buffer to user buffer */
         fmemcpy(buf, deblock_buf, dpbp->dpb_secsize);
     }
-    else
-    {
-      IoReqHdr.r_trans = (BYTE FAR *) buf;
-      execrh((request FAR *) & IoReqHdr, dpbp->dpb_device);
-    }
+    
+    /* on successful transfer, break out of retry loop, but loop reading sectors if more to read */
     if ((IoReqHdr.r_status & (S_ERROR | S_DONE)) == S_DONE)
       break;
+
 
     /* INT25/26 (_SEEMS_ TO) return immediately with 0x8002,
        if drive is not online,...
@@ -477,11 +487,14 @@ UWORD dskxfer(COUNT dsk, ULONG blkno, VOID FAR * buf, UWORD numblocks,
     }
     break;
   }                             /* retry loop */
-/* *** Changed 9/4/00  BER */
-  return 0;                     /* Success!  Return 0 for a successful operation. */
-/* End of change */
 
+    /* next sector of a transfer through deblock_buf */
+    blkno++;
+    buf = (BYTE FAR *) buf + dpbp->dpb_secsize;
+  }
+  return 0;                     /* success */
 }
+
 
 /*
        this removes any (additionally allocated) buffers 
