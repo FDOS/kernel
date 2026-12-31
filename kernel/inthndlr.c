@@ -212,6 +212,57 @@ VOID ASMCFUNC int21_syscall(iregs FAR * irp)
   }
 }
 
+/* Absolute disk read or write with buffer handling
+   flush buffers if reading (so next read gets same data) and invalidate
+   them if writing (no need to keep since about to overwrite anyway)
+   for whole range of nblks beginning at blkno, leave other buffers unchanged.
+   If FAT sector written, also invalidate free cluster count.
+ */
+STATIC UWORD abs_disk_rw(UBYTE drv, ULONG blkno, VOID FAR * buf,
+                         UWORD nblks, UBYTE mode)
+{
+  if (nblks != 0)
+  {
+    DeleteBlockInBufferCache(blkno, blkno + nblks - 1, drv,
+                             mode == DSKWRITEINT26 ? XFR_WRITE : XFR_READ);
+  }
+
+#if 0
+  /* if writing, check if updating FAT sectors */  
+  if (mode == DSKWRITEINT26 && nblks != 0)
+  {
+    /* drive may not have file system yet */
+    struct dpb FAR *dpbp = get_dpb(drv);
+    if (dpbp != NULL)
+    {
+      ULONG fatend;     
+      /* temp store total count of sectors in one FAT */
+#ifdef WITHFAT32
+      if (ISFAT32(dpbp))
+        fatend = dpbp->dpb_xfatsize;
+      else
+#endif
+        fatend = dpbp->dpb_fatsize;
+
+      /* calculate total sectors for all fats and offset by starting sector */
+      fatend = dpbp->dpb_fatstrt + fatend * dpbp->dpb_fats;
+
+      /* if write to a FAT sector then free count could be changed */
+      if (blkno < fatend && blkno + (nblks - 1) >= dpbp->dpb_fatstrt)
+      {
+        dpbp->dpb_nfreeclst = UNKNCLSTFREE;
+#ifdef WITHFAT32
+        dpbp->dpb_xnfreeclst = XUNKNCLSTFREE;
+#endif
+      }
+    }
+  }
+#endif
+  
+  /* perform read/write now that buffers are handled */
+  return dskxfer(drv, blkno, buf, nblks, mode);
+}
+
 #ifdef WITHFAT32
       /* DOS 7.0+ FAT32 extended functions */
 int int21_fat32(lregs *r)
@@ -412,12 +463,8 @@ int int21_fat32(lregs *r)
         mode = DSKWRITEINT26;
 
       r->AX =
-        dskxfer(r->DL - 1, SectorBlock->blkno, SectorBlock->buf,
-                SectorBlock->nblks, mode);
-
-      if (mode == DSKWRITEINT26)
-        if (r->AX == 0)
-          setinvld(r->DL - 1);
+        abs_disk_rw(r->DL - 1, SectorBlock->blkno, SectorBlock->buf,
+                    SectorBlock->nblks, mode);
 
       if (r->AX > 0)
         return -0x20c;
@@ -1870,17 +1917,11 @@ VOID ASMCFUNC int2526_handler(WORD mode, struct int25regs FAR * r)
 
   InDOS++;
 
-  if (mode == DSKWRITEINT26)
-    DeleteBlockInBufferCache(blkno, blkno, drv, XFR_WRITE);
-  r->ax = dskxfer(drv, blkno, buf, nblks, mode);
+  r->ax = abs_disk_rw(drv, blkno, buf, nblks, mode);
 
   CLEAR_CARRY_FLAG();
   if (r->ax != 0)
-  {
     SET_CARRY_FLAG();
-    if (mode == DSKWRITEINT26)
-      setinvld(drv);
-  }
   --InDOS;
 }
 
