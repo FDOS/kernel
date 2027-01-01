@@ -12,11 +12,55 @@ SVN source (no longer updated) for old SVN revision NUMBER at:
 Changelog items may list old SVN revision NUMBER and bugzilla bug NUMBER.
 
 
-2026 ?? - Build 20??
+2027 ?? - Build 20??
 -------- Jeremy Davis
 
 + Changes Jeremy Davis and Tom Ehlert
     * GPT partition support
+
+2026 Dec 31 - Build 2047
+-------- Jeremy Davis
+
++ Changes Andrew Bird
+        * NLS: Upcase function address was lost after loading country.sys
+        * share: preserve SI register on share_is_file_open (issue #276)
+        * share: check if call reached a modern share
+        * share: SHARE_COMPAT Rename, Delete, and SetFattr fixes (issue #278)
+        * ci: update share build
++ Changes E. C. Masloch
+        * int 2Fh handler should set CY, AX=1 for unknown functions
+        * make unimplemented DOS int 2Fh function 12h subfn quieter
+        * add Intel syntax alternatives to all gcc inline assembly
++ Changes Omar Yigitcan Mengu
+        * DosForceDup: validate NewHandle against ps_maxfiles and handle self-dup
++ Changes Jeremy Davis
+        * bugfix: some more bugfixes cherry picked from FDPP (ignore double
+          free, resize on an unallocated block allocates it)
+        * bugfix: findfirst: a device can not be a volume label
+        * share: update submodule to v1.11, add share related error codes,
+          better match MS-DOS error handling, readonly file detection in share
+        * bugfix: LFN 71A7h return success AX=0
+        * bugfix: avoid trashing FS on 386 Watcom builds when exiting int 2Fh
+          handler (issues #291 HIMEM hang, #292, #247, possibly others)
+        * bugfix: COM non-destructive read returning keyboard status (issue #236)
+        * bugfix: ignore Win95 close-awareness call INT 2Fh AX=168Fh, fixes
+          Free Pascal IDE closing (issue #270)
+        * bugfix: increment InDOS before clearing ErrorMode and before enabling
+          interrupts (issue #251)
+        * bugfix: potential corruption on FSInfo read error, check return
+          values (issue #287)
+        * bugfix: INT 21h 7304h/03-04 off by 1 accessed wrong sector
+        * bugfix: INT 21h 7304h/01 actually rebuild the DPB from the caller's BPB
+        * bugfix: root dir label sync with BPB volume label (issue #189)
+        * bugfix: labels treated separate from existing files/directories,
+          labels only exist in root dir (issue #190)
+        * bugfix: .COM loader reading past the end of its memory block (issue #207)
+        * bugfix: incomplete transfers when using bounce buffer (issue #201)
+        * bugfix: ensure buffers flushed or invalidated on absolute read/write (issue #234)
+        * build: simplified build using GNU Make for all platforms and
+          compilers, sys now a submodule, utils build on non-segmented OSes
+        * misc: add callver (runtime) alternative to setver (tsr) for faking
+          DOS version
 
 2026 June 29 - Build 2046
 -------- Jeremy Davis
